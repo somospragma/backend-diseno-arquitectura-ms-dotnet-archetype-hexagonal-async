@@ -279,7 +279,9 @@ public sealed class ObservabilityTests
 
         var registered = services.Select(d => d.ServiceType).ToHashSet();
 
-        foreach (var useCase in typeof(CreateAccountUseCase).Assembly.GetExportedTypes().Where(t => t.Name.EndsWith("UseCase", StringComparison.Ordinal) && t != typeof(DispatchOutboxUseCase)))
+        foreach (var useCase in typeof(CreateAccountUseCase).Assembly.GetExportedTypes().Where(t => t.Name.EndsWith("UseCase", StringComparison.Ordinal) && t != typeof(DispatchOutboxUseCase)
+            // HandleAccountEventUseCase lo registra el perfil opcional consumer (AddAccountEventConsumer).
+            && t.Name != "HandleAccountEventUseCase"))
         {
             Assert.Contains(useCase, registered);
         }

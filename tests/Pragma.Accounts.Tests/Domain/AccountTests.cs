@@ -1,8 +1,8 @@
 using Microsoft.Extensions.Time.Testing;
 using Pragma.Accounts.Domain.Model.Accounts;
 using Pragma.Accounts.Domain.Model.Accounts.AccountAggregate;
-using Pragma.Accounts.Domain.Model.SharedKernel;
 using Pragma.Accounts.Domain.Model.Exceptions;
+using Pragma.Accounts.Domain.Model.SharedKernel;
 
 namespace Pragma.Accounts.Tests.Domain;
 

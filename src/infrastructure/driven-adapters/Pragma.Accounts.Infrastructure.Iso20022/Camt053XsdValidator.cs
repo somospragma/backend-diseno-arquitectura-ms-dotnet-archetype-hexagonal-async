@@ -32,6 +32,14 @@ internal sealed class Camt053XsdValidator
         using var text = new StringReader(xml);
         using var reader = XmlReader.Create(text, settings);
         var document = XDocument.Load(reader);
+        // Un documento de otro namespace no es error para XmlSchemaSet (solo un aviso de "sin informacion de schema"):
+        // se exige explicitamente el namespace de la version.
+        var rootNamespace = document.Root?.Name.NamespaceName;
+        if (!string.Equals(rootNamespace, Schema.Namespace, StringComparison.Ordinal))
+        {
+            errors.Add($"Unexpected namespace '{rootNamespace}': expected '{Schema.Namespace}'");
+            return errors;
+        }
         document.Validate(_schemas, (_, args) => errors.Add(args.Message));
         return errors;
     }

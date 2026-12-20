@@ -11,6 +11,7 @@ using Pragma.Accounts.Domain.Ports.Accounts;
 using Pragma.Accounts.Domain.UseCases.Accounts;
 using Pragma.Accounts.Infrastructure.Consumer;
 namespace Pragma.Accounts.Tests.Profiles.Consumer;
+
 internal sealed class InMemoryProcessedMessageStore : IProcessedMessageStore
 {
     private readonly ConcurrentDictionary<string, bool> _ids = new();

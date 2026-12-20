@@ -5,13 +5,13 @@ using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Pragma.Accounts.Domain.Model.Accounts;
 using Pragma.Accounts.Domain.UseCases.Accounts;
+using Pragma.Accounts.Infrastructure.Cache;
 //#if (consumer)
 using Pragma.Accounts.Infrastructure.Consumer; // profile:consumer
 //#endif
 //#if (cosmos)
 using Pragma.Accounts.Infrastructure.Cosmos; // profile:cosmos
 //#endif
-using Pragma.Accounts.Infrastructure.Cache;
 using Pragma.Accounts.Infrastructure.CreditScore;
 using Pragma.Accounts.Infrastructure.Helpers;
 //#if (iso20022)

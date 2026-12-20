@@ -7,10 +7,6 @@
     <NoWarn>$(NoWarn);CA1707</NoWarn>
     <!-- Coverage gate (coverlet.MTP): see testconfig.json. Enabled with the coverlet option of dotnet test (see README). -->
   </PropertyGroup>
-  <PropertyGroup>
-    <!-- New package and project references: regenerate packages.lock.json (run "dotnet restore" with the force-evaluate option) and delete this line. -->
-    <RestoreLockedMode>false</RestoreLockedMode>
-  </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Using Include="Xunit" />

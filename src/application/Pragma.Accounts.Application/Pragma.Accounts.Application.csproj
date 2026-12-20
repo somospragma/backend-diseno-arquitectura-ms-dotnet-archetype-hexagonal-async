@@ -25,10 +25,6 @@
     <!--#endif -->
     <ProjectReference Include="..\..\infrastructure\helpers\Pragma.Accounts.Infrastructure.Helpers\Pragma.Accounts.Infrastructure.Helpers.csproj" />
   </ItemGroup>
-  <PropertyGroup>
-    <!-- The project references were extended with the optional profiles: regenerate packages.lock.json (run "dotnet restore" with the force-evaluate option) and delete this line. -->
-    <RestoreLockedMode>false</RestoreLockedMode>
-  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Azure.Extensions.AspNetCore.Configuration.Secrets" />
     <PackageReference Include="Azure.Identity" />

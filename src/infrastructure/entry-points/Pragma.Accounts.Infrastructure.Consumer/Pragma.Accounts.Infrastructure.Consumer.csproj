@@ -1,9 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Profile consumer (optional, removable): Azure Service Bus consumer worker (BackgroundService). Enabled with Consumer:Enabled. -->
-  <PropertyGroup>
-    <!-- New project: no committed packages.lock.json yet. Regenerate it (run "dotnet restore" with the force-evaluate option) and delete this line. -->
-    <RestoreLockedMode>false</RestoreLockedMode>
-  </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>

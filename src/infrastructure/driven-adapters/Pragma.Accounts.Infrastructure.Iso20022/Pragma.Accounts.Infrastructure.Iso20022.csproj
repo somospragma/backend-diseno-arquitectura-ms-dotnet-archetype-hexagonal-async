@@ -1,9 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Profile iso20022 (optional, removable): anti-corruption adapter for ISO 20022 camt.053.001.13 (default) or .08. The domain never references it. -->
-  <PropertyGroup>
-    <!-- New project: no committed packages.lock.json yet. Regenerate it (run "dotnet restore" with the force-evaluate option) and delete this line. -->
-    <RestoreLockedMode>false</RestoreLockedMode>
-  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\..\domain\Pragma.Accounts.Domain.Ports\Pragma.Accounts.Domain.Ports.csproj" />
   </ItemGroup>

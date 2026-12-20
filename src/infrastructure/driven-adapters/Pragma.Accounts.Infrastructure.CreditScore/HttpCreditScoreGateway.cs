@@ -44,7 +44,7 @@ internal sealed record CreditScoreDto(string? AccountId, int Score, string? Rati
 /// <summary>HTTP client of the credit score provider.</summary>
 internal sealed class HttpCreditScoreGateway(HttpClient http) : ICreditScoreGateway
 {
-    public async Task<Domain.Model.CreditScore> GetAsync(string accountId, CancellationToken cancellationToken)
+    public async Task<Domain.Model.Accounts.CreditScore> GetAsync(string accountId, CancellationToken cancellationToken)
     {
         try
         {
@@ -53,7 +53,7 @@ internal sealed class HttpCreditScoreGateway(HttpClient http) : ICreditScoreGate
                 .ConfigureAwait(false);
             return dto is null
                 ? throw new TechnicalException(ErrorCatalog.CreditScoreUnavailable, "Empty response from credit score provider")
-                : new Domain.Model.CreditScore(accountId, dto.Score, dto.Rating ?? "UNKNOWN");
+                : new Domain.Model.Accounts.CreditScore(accountId, dto.Score, dto.Rating ?? "UNKNOWN");
         }
         catch (HttpRequestException ex)
         {

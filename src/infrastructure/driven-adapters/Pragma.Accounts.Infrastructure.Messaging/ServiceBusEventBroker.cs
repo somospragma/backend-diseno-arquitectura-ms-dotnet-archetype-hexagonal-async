@@ -6,8 +6,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using Pragma.Accounts.Domain.Model.Accounts;
-using Pragma.Accounts.Domain.Model.SharedKernel;
 using Pragma.Accounts.Domain.Model.Exceptions;
+using Pragma.Accounts.Domain.Model.SharedKernel;
 using Pragma.Accounts.Domain.Ports.Accounts;
 
 namespace Pragma.Accounts.Infrastructure.Messaging;

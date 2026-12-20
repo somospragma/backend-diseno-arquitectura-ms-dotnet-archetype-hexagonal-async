@@ -73,8 +73,17 @@ internal sealed class FakeDocumentStore : IAccountDocumentStore
     }
     private static AccountDocument Copy(AccountDocument source) => new()
     {
-        Id = source.Id, HolderName = source.HolderName, Email = source.Email, AccountType = source.AccountType, Balance = source.Balance,
-        Status = source.Status, CreatedAt = source.CreatedAt, OwnerId = source.OwnerId, DeletedAt = source.DeletedAt, Version = source.Version, ETag = source.ETag,
+        Id = source.Id,
+        HolderName = source.HolderName,
+        Email = source.Email,
+        AccountType = source.AccountType,
+        Balance = source.Balance,
+        Status = source.Status,
+        CreatedAt = source.CreatedAt,
+        OwnerId = source.OwnerId,
+        DeletedAt = source.DeletedAt,
+        Version = source.Version,
+        ETag = source.ETag,
     };
 }
 public sealed class CosmosAccountRepositoryTests
