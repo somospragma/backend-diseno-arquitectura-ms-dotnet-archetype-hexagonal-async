@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Profile bian (optional, removable): BIAN v14 Service Domain CurrentAccount, Control Record CurrentAccountFacility. -->
+  <PropertyGroup>
+    <!-- New project: no committed packages.lock.json yet. Regenerate it (run "dotnet restore" with the force-evaluate option) and delete this line. -->
+    <RestoreLockedMode>false</RestoreLockedMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Reuses the REST entry point mechanisms: caller resolution, rate limiting, validation and problem details. -->
+    <ProjectReference Include="..\Pragma.Accounts.Infrastructure.Api\Pragma.Accounts.Infrastructure.Api.csproj" />
+    <ProjectReference Include="..\..\..\domain\Pragma.Accounts.Domain.UseCases\Pragma.Accounts.Domain.UseCases.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Pragma.Accounts.Tests" />
+  </ItemGroup>
+</Project>

@@ -1,10 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- Driven adapter (optional, removable): Azure Service Bus broker for the outbox dispatcher. -->
   <ItemGroup>
     <ProjectReference Include="..\..\..\domain\Pragma.Accounts.Domain.Ports\Pragma.Accounts.Domain.Ports.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="AWSSDK.SQS" />
+    <PackageReference Include="Azure.Identity" />
+    <PackageReference Include="Azure.Messaging.ServiceBus" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+    <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Pragma.Accounts.Tests" />

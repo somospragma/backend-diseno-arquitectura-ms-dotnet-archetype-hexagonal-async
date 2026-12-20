@@ -1,6 +1,6 @@
 namespace Pragma.Accounts.Domain.Model.Sensitive;
 
-/// <summary>Clasificacion del dato sensible.</summary>
+/// <summary>Classification of the sensitive data.</summary>
 public enum SensitiveClassification
 {
     Pii,
@@ -8,7 +8,7 @@ public enum SensitiveClassification
     Secret,
 }
 
-/// <summary>Estrategia de enmascaramiento aplicada en logs y respuestas.</summary>
+/// <summary>Masking strategy applied to logs and responses.</summary>
 public enum MaskingStrategy
 {
     Full,
@@ -16,7 +16,7 @@ public enum MaskingStrategy
     LastFour,
 }
 
-/// <summary>Marca una propiedad como dato sensible.</summary>
+/// <summary>Marks a property as sensitive data. It is enforced by the JSON modifier and the log scrubber in the Helpers project and listed in docs/sensitive-data-catalog.md.</summary>
 [AttributeUsage(AttributeTargets.Property, AllowMultiple = false, Inherited = true)]
 public sealed class SensitiveAttribute(SensitiveClassification classification, MaskingStrategy strategy) : Attribute
 {

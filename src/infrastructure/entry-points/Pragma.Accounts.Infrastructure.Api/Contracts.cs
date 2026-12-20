@@ -1,40 +1,48 @@
-using System.Net.Mail;
-using Pragma.Accounts.Domain.Model;
-using Pragma.Accounts.Infrastructure.Helpers;
+using System.Buffers.Text;
+using System.Text;
+using System.Text.RegularExpressions;
+using Pragma.Accounts.Domain.Model.Accounts;
+using Pragma.Accounts.Domain.Model.Accounts.AccountAggregate;
+using Pragma.Accounts.Domain.Model.Exceptions;
+using Pragma.Accounts.Domain.Model.Sensitive;
 
 namespace Pragma.Accounts.Infrastructure.Api;
 
-/// <summary>Body de creacion (POST) y reemplazo (PUT).</summary>
+/// <summary>Body of create (POST) and replace (PUT).</summary>
 public sealed record AccountRequest(string? HolderName, string? Email, string? AccountType, decimal? Balance, string? Status = null);
 
-/// <summary>Body de actualizacion parcial (PATCH): solo se aplican los campos presentes.</summary>
+/// <summary>Body of a partial update (PATCH): only the present fields are applied.</summary>
 public sealed record AccountPatchRequest(string? HolderName, string? Email, string? AccountType, decimal? Balance, string? Status);
 
-/// <summary>Body de busqueda (metodo HTTP QUERY).</summary>
+/// <summary>Body of a search (HTTP QUERY method).</summary>
 public sealed record AccountSearchRequest(string? Status, string? AccountType, string? HolderName);
 
-/// <summary>Representacion publica de una cuenta. El email sale enmascarado.</summary>
+/// <summary>Public representation of an account. The e-mail is masked by the [Sensitive] JSON modifier.</summary>
 public sealed record AccountResponse(
     string Id,
     string HolderName,
-    string Email,
+    [property: Sensitive(SensitiveClassification.Pii, MaskingStrategy.Email)] string Email,
     string AccountType,
     decimal Balance,
     string Status,
     DateTimeOffset CreatedAt);
 
+/// <summary>A page of results. Pass NextCursor as the cursor query parameter to get the next page.</summary>
+public sealed record PageResponse<T>(IReadOnlyList<T> Items, string? NextCursor);
+
 public sealed record CreditScoreResponse(string AccountId, int Score, string Rating);
 
 internal static class AccountRestMapper
 {
-    public static Account ToDomain(AccountRequest request) => new()
-    {
-        HolderName = request.HolderName!.Trim(),
-        Email = request.Email!.Trim(),
-        AccountType = request.AccountType!.Trim(),
-        Balance = request.Balance ?? 0m,
-        Status = string.IsNullOrWhiteSpace(request.Status) ? AccountStatus.Active : request.Status,
-    };
+    public static NewAccount ToNewAccount(AccountRequest request) =>
+        new(request.HolderName!.Trim(), request.Email!.Trim(), request.AccountType!.Trim(), request.Balance ?? 0m);
+
+    public static AccountChanges ToChanges(AccountRequest request) => new(
+        request.HolderName!.Trim(),
+        request.Email!.Trim(),
+        request.AccountType!.Trim(),
+        request.Balance ?? 0m,
+        string.IsNullOrWhiteSpace(request.Status) ? AccountStatusCodes.Active : request.Status);
 
     public static AccountPatch ToDomain(AccountPatchRequest request) =>
         new(request.HolderName?.Trim(), request.Email?.Trim(), request.AccountType?.Trim(), request.Balance, request.Status);
@@ -43,28 +51,61 @@ internal static class AccountRestMapper
         new(request.Status, request.AccountType, request.HolderName);
 
     public static AccountResponse ToResponse(Account account) => new(
-        account.Id,
+        account.Id.Value,
         account.HolderName,
-        DataMasker.MaskEmail(account.Email),
+        account.Email.Value,
         account.AccountType,
-        account.Balance,
-        account.Status,
+        account.Balance.Amount,
+        account.Status.ToCode(),
         account.CreatedAt);
+
+    public static PageResponse<AccountResponse> ToResponse(Page<Account> page) =>
+        new(page.Items.Select(ToResponse).ToList(), page.NextCursor is null ? null : Cursor.Encode(page.NextCursor));
 
     public static CreditScoreResponse ToResponse(CreditScore score) => new(score.AccountId, score.Score, score.Rating);
 }
 
-/// <summary>Validacion explicita de entrada: errores por campo para el ValidationProblem.</summary>
-internal static class RequestValidator
+/// <summary>Opaque pagination cursor: the base64url of the last id of the previous page.</summary>
+internal static class Cursor
 {
-    private const int MaxNameLength = 120;
-    private const int MaxEmailLength = 254;
+    public static string Encode(string lastId) => Base64Url.EncodeToString(Encoding.UTF8.GetBytes(lastId));
+
+    public static string? Decode(string? cursor)
+    {
+        if (string.IsNullOrWhiteSpace(cursor))
+        {
+            return null;
+        }
+
+        try
+        {
+            return Encoding.UTF8.GetString(Base64Url.DecodeFromChars(cursor));
+        }
+        catch (FormatException)
+        {
+            throw new BusinessException(ErrorCatalog.ValidationError, "The cursor is not valid");
+        }
+    }
+}
+
+/// <summary>Explicit input validation: per-field errors for the ValidationProblem response.</summary>
+internal static partial class RequestValidator
+{
+    /// <summary>Allowlist for names: letters (any script), combining marks, digits, space and . , ' - characters.</summary>
+    [GeneratedRegex(@"^[\p{L}\p{M}0-9 .,'\u2019\-]+$", RegexOptions.None, 1000)]
+    private static partial Regex NameAllowlist();
+    /// <summary>Allowlist for account types: an identifier such as SAVINGS or CHECKING_PLUS.</summary>
+    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_\-]*$", RegexOptions.None, 1000)]
+    private static partial Regex TypeAllowlist();
+
+    private const int MaxNameLength = Account.MaxHolderNameLength;
+    private const int MaxTypeLength = Account.MaxAccountTypeLength;
 
     public static Dictionary<string, string[]> Validate(AccountRequest request)
     {
         var errors = new Dictionary<string, string[]>();
-        Required(errors, "holderName", request.HolderName, MaxNameLength);
-        Required(errors, "accountType", request.AccountType, 30);
+        Required(errors, "holderName", request.HolderName, MaxNameLength, NameAllowlist());
+        Required(errors, "accountType", request.AccountType, MaxTypeLength, TypeAllowlist());
         if (string.IsNullOrWhiteSpace(request.Email))
         {
             errors["email"] = ["is required"];
@@ -87,6 +128,11 @@ internal static class RequestValidator
             errors["holderName"] = [$"must be at most {MaxNameLength} characters"];
         }
 
+        if (request.AccountType is { Length: > MaxTypeLength })
+        {
+            errors["accountType"] = [$"must be at most {MaxTypeLength} characters"];
+        }
+
         if (!string.IsNullOrWhiteSpace(request.Email))
         {
             Email(errors, request.Email);
@@ -97,21 +143,38 @@ internal static class RequestValidator
         return errors;
     }
 
-    private static void Required(Dictionary<string, string[]> errors, string field, string? value, int maxLength)
+    private static void Required(Dictionary<string, string[]> errors, string field, string? value, int maxLength, Regex allowlist)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
             errors[field] = ["is required"];
+            return;
         }
-        else if (value.Length > maxLength)
+
+        Optional(errors, field, value, maxLength, allowlist);
+    }
+
+    private static void Optional(Dictionary<string, string[]> errors, string field, string? value, int maxLength, Regex allowlist)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return;
+        }
+
+        var trimmed = value.Trim();
+        if (trimmed.Length > maxLength)
         {
             errors[field] = [$"must be at most {maxLength} characters"];
+        }
+        else if (!allowlist.IsMatch(trimmed))
+        {
+            errors[field] = ["contains characters that are not allowed"];
         }
     }
 
     private static void Email(Dictionary<string, string[]> errors, string email)
     {
-        if (email.Length > MaxEmailLength || !MailAddress.TryCreate(email, out var parsed) || parsed.Address != email.Trim())
+        if (!EmailAddress.TryParse(email, out _))
         {
             errors["email"] = ["must be a valid email address"];
         }
@@ -123,13 +186,17 @@ internal static class RequestValidator
         {
             errors["balance"] = ["must be greater than or equal to 0"];
         }
+        else if (balance is { } amount && decimal.Round(amount, Money.MaxScale) != amount)
+        {
+            errors["balance"] = [$"must have at most {Money.MaxScale} decimals"];
+        }
     }
 
     private static void Status(Dictionary<string, string[]> errors, string? status)
     {
-        if (!string.IsNullOrWhiteSpace(status) && !AccountStatus.IsValid(status))
+        if (!string.IsNullOrWhiteSpace(status) && !AccountStatusCodes.IsValid(status))
         {
-            errors["status"] = [$"must be one of {AccountStatus.Active}, {AccountStatus.Inactive}, {AccountStatus.Blocked}"];
+            errors["status"] = [$"must be one of {AccountStatusCodes.Active}, {AccountStatusCodes.Inactive}, {AccountStatusCodes.Blocked}"];
         }
     }
 }

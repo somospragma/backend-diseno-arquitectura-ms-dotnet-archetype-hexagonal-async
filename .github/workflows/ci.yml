@@ -33,8 +33,10 @@ jobs:
         run: dotnet build Pragma.Accounts.slnx -c Release --no-restore
       # Unitarios, integracion (WebApplicationFactory) y arquitectura (ArchUnitNET).
       # Gate de cobertura 90%% de lineas en tests/Pragma.Accounts.Tests/testconfig.json (coverlet.MTP).
-      - name: Test & coverage gate (90%%)
+      - name: Test & coverage gate (90%)
         run: dotnet test --solution Pragma.Accounts.slnx -c Release --no-build --coverlet
+      - name: Domain coverage gate (90%)
+        run: python3 scripts/check-domain-coverage.py --threshold 90
       - name: Mutation testing (domain, umbral 60%%)
         working-directory: tests/Pragma.Accounts.Tests
         run: dotnet stryker --configuration Release
@@ -61,6 +63,33 @@ jobs:
           name: sbom-cyclonedx
           path: sbom.cdx.json
 
+  template:
+    name: Plantilla dotnet new (variantes sin y con perfiles)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      # Solo existe en el repositorio del arquetipo: un proyecto generado no trae .template.config y salta el job.
+      - name: Generar, compilar y probar las variantes
+        if: hashFiles('.template.config/template.json') != ''
+        env:
+          SKIP_CONTAINER_TESTS: 'true'
+        run: |
+          set -euo pipefail
+          dotnet new install ./
+          for flag in false true; do
+            out="${RUNNER_TEMP}/pragma-orders-${flag}"
+            dotnet new pragma-dotnet-async -n Pragma.Orders -o "${out}" --bian "${flag}" --iso20022 "${flag}" --consumer "${flag}" --cosmos "${flag}"
+            (
+              cd "${out}"
+              # Los lockfiles del arquetipo no cubren las variantes: se regeneran.
+              dotnet restore Pragma.Orders.slnx -p:RestoreLockedMode=false --force-evaluate
+              dotnet build Pragma.Orders.slnx -c Release --no-restore -p:RestoreLockedMode=false
+              dotnet test --solution Pragma.Orders.slnx -c Release --no-build
+            )
+          done
   sonar:
     name: SonarCloud
     runs-on: ubuntu-latest

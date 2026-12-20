@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Packs this archetype as a "dotnet new" template package: dotnet pack Pragma.Archetypes.Templates.csproj -c Release -->
+  <PropertyGroup>
+    <PackageType>Template</PackageType>
+    <PackageId>Pragma.Archetypes.Templates</PackageId>
+    <Title>Pragma archetype templates</Title>
+    <Authors>Pragma</Authors>
+    <Description>dotnet new templates of the Pragma .NET archetypes (pragma-dotnet-async).</Description>
+    <PackageVersion>1.0.0</PackageVersion>
+    <PackageTags>dotnet-new;templates;pragma;archetype</PackageTags>
+    <IncludeContentInPack>true</IncludeContentInPack>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <ContentTargetFolders>content</ContentTargetFolders>
+    <NoDefaultExcludes>true</NoDefaultExcludes>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- Content-only package: there is nothing to analyze, so no lock file and no NuGet audit noise. -->
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+    <RestoreLockedMode>false</RestoreLockedMode>
+    <NoWarn>$(NoWarn);NU5128;NU5110;NU5111</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="**/*" Exclude="**/bin/**;**/obj/**;**/TestResults/**;**/StrykerOutput/**;**/.vs/**;**/.DS_Store;.git/**;REPORTE-DDD.md;Pragma.Archetypes.Templates.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+# Conventional Commits check. Activate with: git config core.hooksPath .husky
+exec bash scripts/check-conventions.sh commit-file "$1"

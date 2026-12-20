@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.pragma.co/accounts/account-event.v1.schema.json",
+  "type": "object",
+  "properties": {
+    "accountId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "eventId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "ACCOUNT_CREATED",
+        "ACCOUNT_UPDATED",
+        "ACCOUNT_DELETED"
+      ]
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "schemaVersion": {
+      "type": "string",
+      "default": "1.0",
+      "const": "1.0"
+    }
+  },
+  "required": [
+    "accountId",
+    "eventId",
+    "type",
+    "occurredAt"
+  ],
+  "additionalProperties": false,
+  "title": "AccountEvent",
+  "description": "Domain event about an account (schema version 1)."
+}

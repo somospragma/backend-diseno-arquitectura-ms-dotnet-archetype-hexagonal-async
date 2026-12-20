@@ -3,10 +3,13 @@
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
-    <!-- CA1707: los nombres de test usan guion bajo (Metodo_Escenario_Resultado). -->
+    <!-- CA1707: test names use underscores (Method_Scenario_Result). -->
     <NoWarn>$(NoWarn);CA1707</NoWarn>
-
-    <!-- Gate de cobertura (coverlet.MTP): ver testconfig.json. Se activa con la opcion coverlet de dotnet test (ver README). -->
+    <!-- Coverage gate (coverlet.MTP): see testconfig.json. Enabled with the coverlet option of dotnet test (see README). -->
+  </PropertyGroup>
+  <PropertyGroup>
+    <!-- New package and project references: regenerate packages.lock.json (run "dotnet restore" with the force-evaluate option) and delete this line. -->
+    <RestoreLockedMode>false</RestoreLockedMode>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
@@ -14,22 +17,41 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="coverlet.MTP" />
+    <PackageReference Include="FsCheck.Xunit.v3" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="NSubstitute" />
+    <PackageReference Include="OpenTelemetry.Exporter.InMemory" />
+    <PackageReference Include="PactNet" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="Testcontainers.Redis" />
     <PackageReference Include="TngTech.ArchUnitNET" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
     <PackageReference Include="xunit.v3" />
+    <PackageReference Include="YamlDotNet" />
   </ItemGroup>
   <ItemGroup>
     <None Update="testconfig.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\application\Pragma.Accounts.Application\Pragma.Accounts.Application.csproj" />
-    <!-- Referencias directas al dominio: Stryker muta solo proyectos referenciados directamente. -->
+    <!-- Direct references to the domain: Stryker only mutates directly referenced projects. -->
     <ProjectReference Include="..\..\src\domain\Pragma.Accounts.Domain.Model\Pragma.Accounts.Domain.Model.csproj" />
     <ProjectReference Include="..\..\src\domain\Pragma.Accounts.Domain.UseCases\Pragma.Accounts.Domain.UseCases.csproj" />
+    <!-- Optional profiles: their tests live in Profiles/<name>/ and are removed together with the profile. -->
+    <!--#if (bian) -->
+    <ProjectReference Include="..\..\src\infrastructure\entry-points\Pragma.Accounts.Infrastructure.Api.Bian\Pragma.Accounts.Infrastructure.Api.Bian.csproj" />
+    <!--#endif -->
+    <!--#if (consumer) -->
+    <ProjectReference Include="..\..\src\infrastructure\entry-points\Pragma.Accounts.Infrastructure.Consumer\Pragma.Accounts.Infrastructure.Consumer.csproj" />
+    <!--#endif -->
+    <!--#if (cosmos) -->
+    <ProjectReference Include="..\..\src\infrastructure\driven-adapters\Pragma.Accounts.Infrastructure.Cosmos\Pragma.Accounts.Infrastructure.Cosmos.csproj" />
+    <!--#endif -->
+    <!--#if (iso20022) -->
+    <ProjectReference Include="..\..\src\infrastructure\driven-adapters\Pragma.Accounts.Infrastructure.Iso20022\Pragma.Accounts.Infrastructure.Iso20022.csproj" />
+    <!--#endif -->
   </ItemGroup>
 </Project>

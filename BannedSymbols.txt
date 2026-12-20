@@ -1,0 +1,18 @@
+# Banned APIs (Microsoft.CodeAnalysis.BannedApiAnalyzers, rule RS0030).
+# Blocking calls starve the thread pool and can deadlock async code paths.
+M:System.Threading.Tasks.Task.Wait();Do not block on a task, use await
+M:System.Threading.Tasks.Task.Wait(System.Int32);Do not block on a task, use await
+M:System.Threading.Tasks.Task.Wait(System.TimeSpan);Do not block on a task, use await
+M:System.Threading.Tasks.Task.Wait(System.Threading.CancellationToken);Do not block on a task, use await
+M:System.Threading.Tasks.Task.WaitAll(System.Threading.Tasks.Task[]);Use await Task.WhenAll
+M:System.Threading.Tasks.Task.WaitAny(System.Threading.Tasks.Task[]);Use await Task.WhenAny
+P:System.Threading.Tasks.Task`1.Result;Do not block on a task, use await
+M:System.Runtime.CompilerServices.TaskAwaiter.GetResult();Do not block on a task, use await
+M:System.Runtime.CompilerServices.TaskAwaiter`1.GetResult();Do not block on a task, use await
+M:System.Threading.Thread.Sleep(System.Int32);Use await Task.Delay or TimeProvider
+M:System.Threading.Thread.Sleep(System.TimeSpan);Use await Task.Delay or TimeProvider
+# Time must come from TimeProvider so it can be faked in tests.
+P:System.DateTime.Now;Use TimeProvider
+P:System.DateTime.UtcNow;Use TimeProvider
+P:System.DateTimeOffset.Now;Use TimeProvider
+P:System.DateTimeOffset.UtcNow;Use TimeProvider

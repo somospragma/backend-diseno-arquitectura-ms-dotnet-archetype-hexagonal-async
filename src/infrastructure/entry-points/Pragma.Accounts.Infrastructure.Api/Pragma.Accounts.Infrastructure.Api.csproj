@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Entry point REST (Minimal APIs). Solo conoce casos de uso y modelo. -->
+  <!-- REST entry point (Minimal APIs). Only knows use cases, ports and the model; never a driven adapter. -->
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
@@ -8,6 +8,16 @@
     <ProjectReference Include="..\..\helpers\Pragma.Accounts.Infrastructure.Helpers\Pragma.Accounts.Infrastructure.Helpers.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Microsoft.FeatureManagement.AspNetCore" />
+    <PackageReference Include="Microsoft.Identity.Web" />
+    <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Pragma.Accounts.Tests" />
+    <!--#if (bian) -->
+    <!-- profile:bian - the BIAN entry point reuses the validators, mappers and ETag helpers of this project. -->
+    <InternalsVisibleTo Include="Pragma.Accounts.Infrastructure.Api.Bian" />
+    <!--#endif -->
   </ItemGroup>
 </Project>

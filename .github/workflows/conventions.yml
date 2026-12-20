@@ -1,0 +1,31 @@
+name: conventions
+# Conventional Commits and branch names. The same script runs in the git hooks (.husky/).
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  conventions:
+    name: Conventional Commits y nombre de rama
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Branch name
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: bash scripts/check-conventions.sh branch "$BRANCH"
+      - name: Pull request title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: bash scripts/check-conventions.sh commit "$TITLE"
+      - name: Commit messages
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git log --no-merges --format=%s "${BASE_SHA}..${HEAD_SHA}" | while IFS= read -r subject; do
+            bash scripts/check-conventions.sh commit "$subject"
+          done

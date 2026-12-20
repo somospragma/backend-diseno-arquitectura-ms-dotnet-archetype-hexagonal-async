@@ -1,27 +1,73 @@
+using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.StackExchangeRedis;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
-using Pragma.Accounts.Domain.Model;
-using Pragma.Accounts.Domain.Ports;
+using Microsoft.Extensions.Options;
+using Pragma.Accounts.Domain.Model.Accounts.AccountAggregate;
+using Pragma.Accounts.Domain.Ports.Accounts;
+using StackExchange.Redis;
 
 namespace Pragma.Accounts.Infrastructure.Cache;
 
+/// <summary>Settings of the Redis cache adapter (section "Cache"). Validated at startup.</summary>
 public sealed class CacheOptions
 {
     public const string Section = "Cache";
 
-    /// <summary>Tiempo de vida de cada entrada.</summary>
+    /// <summary>Lifetime of each entry.</summary>
+    [Range(typeof(TimeSpan), "00:00:01", "1.00:00:00")]
     public TimeSpan Ttl { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Milliseconds allowed to establish the Redis connection.</summary>
+    [Range(100, 60000)]
+    public int ConnectTimeoutMs { get; set; } = 3000;
+
+    /// <summary>Milliseconds allowed for a synchronous Redis operation.</summary>
+    [Range(100, 60000)]
+    public int SyncTimeoutMs { get; set; } = 1000;
+
+    /// <summary>Milliseconds allowed for an asynchronous Redis operation.</summary>
+    [Range(100, 60000)]
+    public int AsyncTimeoutMs { get; set; } = 1000;
+}
+
+/// <summary>Cache representation of an account: the cache owns its serialization format.</summary>
+internal sealed record CachedAccount(
+    string Id,
+    string HolderName,
+    string Email,
+    string AccountType,
+    decimal Balance,
+    string Status,
+    DateTimeOffset CreatedAt,
+    string OwnerId,
+    long Version)
+{
+    public static CachedAccount From(Account account) => new(
+        account.Id.Value,
+        account.HolderName,
+        account.Email.Value,
+        account.AccountType,
+        account.Balance.Amount,
+        account.Status.ToCode(),
+        account.CreatedAt,
+        account.OwnerId,
+        account.Version);
+
+    public Account ToDomain() => Account.Restore(Id, HolderName, Email, AccountType, Balance, Status, CreatedAt, OwnerId, null, Version);
 }
 
 /// <summary>
-/// Cache-aside sobre IDistributedCache (Redis). Si la cache falla se registra
-/// y se continua: la cache nunca debe tumbar una operacion de negocio.
+/// Cache-aside over IDistributedCache (Azure Cache for Redis). If the cache fails the error is
+/// logged and the operation continues: the cache must never bring down a business operation.
 /// </summary>
 internal sealed partial class DistributedAccountCache(
     IDistributedCache cache,
-    CacheOptions options,
+    IOptions<CacheOptions> options,
     ILogger<DistributedAccountCache> logger) : ICacheGateway
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -31,7 +77,7 @@ internal sealed partial class DistributedAccountCache(
         try
         {
             var bytes = await cache.GetAsync(Key(id), cancellationToken).ConfigureAwait(false);
-            return bytes is null ? null : JsonSerializer.Deserialize<Account>(bytes, Json);
+            return bytes is null ? null : JsonSerializer.Deserialize<CachedAccount>(bytes, Json)?.ToDomain();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -45,9 +91,9 @@ internal sealed partial class DistributedAccountCache(
         ArgumentNullException.ThrowIfNull(account);
         try
         {
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(account, Json);
-            var entry = new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = options.Ttl };
-            await cache.SetAsync(Key(account.Id), bytes, entry, cancellationToken).ConfigureAwait(false);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(CachedAccount.From(account), Json);
+            var entry = new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = options.Value.Ttl };
+            await cache.SetAsync(Key(account.Id.Value), bytes, entry, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -73,20 +119,58 @@ internal sealed partial class DistributedAccountCache(
     private static partial void LogCacheFailure(ILogger logger, string operation, Exception exception);
 }
 
+/// <summary>Readiness: a round trip to Redis through IDistributedCache.</summary>
+internal sealed class RedisHealthCheck(IDistributedCache cache) : IHealthCheck
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(3);
+
+    public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(Timeout);
+        try
+        {
+            await cache.GetAsync("health-probe", timeout.Token).ConfigureAwait(false);
+            return HealthCheckResult.Healthy();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            return HealthCheckResult.Unhealthy("Redis is not reachable", ex);
+        }
+    }
+}
+
 public static class CacheServiceCollectionExtensions
 {
-    /// <summary>Registra Redis como cache distribuida de cuentas.</summary>
-    public static IServiceCollection AddRedisAccountCache(this IServiceCollection services, string connectionString, CacheOptions options)
+    /// <summary>Registers Azure Cache for Redis as the distributed cache of accounts, with explicit timeouts.</summary>
+    public static IServiceCollection AddRedisAccountCache(this IServiceCollection services, IConfiguration configuration)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        ArgumentNullException.ThrowIfNull(options);
-        services.AddStackExchangeRedisCache(redis =>
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
+        var connectionString = configuration.GetConnectionString("Redis");
+        if (string.IsNullOrWhiteSpace(connectionString))
         {
-            redis.Configuration = connectionString;
+            throw new InvalidOperationException("Missing required configuration 'ConnectionStrings:Redis'");
+        }
+
+        services.AddOptions<CacheOptions>()
+            .Bind(configuration.GetSection(CacheOptions.Section))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services.AddOptions<RedisCacheOptions>().Configure<IOptions<CacheOptions>>((redis, cacheOptions) =>
+        {
+            var settings = cacheOptions.Value;
+            var configurationOptions = ConfigurationOptions.Parse(connectionString);
+            configurationOptions.ConnectTimeout = settings.ConnectTimeoutMs;
+            configurationOptions.SyncTimeout = settings.SyncTimeoutMs;
+            configurationOptions.AsyncTimeout = settings.AsyncTimeoutMs;
+            configurationOptions.AbortOnConnectFail = false;
+            redis.ConfigurationOptions = configurationOptions;
             redis.InstanceName = "pragma-accounts:";
         });
-        services.AddSingleton(options);
+        services.AddStackExchangeRedisCache(_ => { });
         services.AddSingleton<ICacheGateway, DistributedAccountCache>();
+        services.AddHealthChecks().AddCheck<RedisHealthCheck>("redis", tags: ["ready"]);
         return services;
     }
 }

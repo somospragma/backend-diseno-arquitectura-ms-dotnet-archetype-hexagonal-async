@@ -12,11 +12,23 @@
   <Folder Name="/src/infrastructure/driven-adapters/">
     <Project Path="src/infrastructure/driven-adapters/Pragma.Accounts.Infrastructure.Cache/Pragma.Accounts.Infrastructure.Cache.csproj" />
     <Project Path="src/infrastructure/driven-adapters/Pragma.Accounts.Infrastructure.CreditScore/Pragma.Accounts.Infrastructure.CreditScore.csproj" />
+    <!--#if (cosmos) -->
+    <Project Path="src/infrastructure/driven-adapters/Pragma.Accounts.Infrastructure.Cosmos/Pragma.Accounts.Infrastructure.Cosmos.csproj" />
+    <!--#endif -->
+    <!--#if (iso20022) -->
+    <Project Path="src/infrastructure/driven-adapters/Pragma.Accounts.Infrastructure.Iso20022/Pragma.Accounts.Infrastructure.Iso20022.csproj" />
+    <!--#endif -->
     <Project Path="src/infrastructure/driven-adapters/Pragma.Accounts.Infrastructure.Messaging/Pragma.Accounts.Infrastructure.Messaging.csproj" />
     <Project Path="src/infrastructure/driven-adapters/Pragma.Accounts.Infrastructure.Persistence/Pragma.Accounts.Infrastructure.Persistence.csproj" />
   </Folder>
   <Folder Name="/src/infrastructure/entry-points/">
     <Project Path="src/infrastructure/entry-points/Pragma.Accounts.Infrastructure.Api/Pragma.Accounts.Infrastructure.Api.csproj" />
+    <!--#if (bian) -->
+    <Project Path="src/infrastructure/entry-points/Pragma.Accounts.Infrastructure.Api.Bian/Pragma.Accounts.Infrastructure.Api.Bian.csproj" />
+    <!--#endif -->
+    <!--#if (consumer) -->
+    <Project Path="src/infrastructure/entry-points/Pragma.Accounts.Infrastructure.Consumer/Pragma.Accounts.Infrastructure.Consumer.csproj" />
+    <!--#endif -->
   </Folder>
   <Folder Name="/src/infrastructure/helpers/">
     <Project Path="src/infrastructure/helpers/Pragma.Accounts.Infrastructure.Helpers/Pragma.Accounts.Infrastructure.Helpers.csproj" />

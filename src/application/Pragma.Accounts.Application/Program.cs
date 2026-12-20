@@ -1,11 +1,17 @@
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Pragma.Accounts.Application;
 using Pragma.Accounts.Infrastructure.Api;
+//#if (bian)
+using Pragma.Accounts.Infrastructure.Api.Bian; // profile:bian
+//#endif
 using Pragma.Accounts.Infrastructure.Helpers;
 using Pragma.Accounts.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Secrets: Azure Key Vault is used only when KeyVault:Uri (KeyVault__Uri) is set; otherwise environment variables.
+builder.Configuration.AddAccountsKeyVault();
+builder.Logging.AddPragmaJsonFormatter(ServiceRegistration.ServiceName);
 builder.WebHost.ConfigureKestrel(kestrel =>
 {
     kestrel.AddServerHeader = false;
@@ -13,30 +19,29 @@ builder.WebHost.ConfigureKestrel(kestrel =>
 });
 
 builder.Services
-    .AddAccountsApi()
+    .AddPragmaHelpers()
     .AddAccountsUseCases()
+    .AddAccountsApi(builder.Configuration)
     .AddAccountsAdapters(builder.Configuration)
     .AddAccountsObservability(builder.Configuration);
-builder.Services.AddOpenApi();
 
 var app = builder.Build();
 
-if (builder.Configuration.GetValue<bool>("Persistence:AutoCreateSchema"))
+// Local development only: production applies the versioned migrations with the EF Core migration bundle.
+if (app.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Persistence:MigrateOnStartup"))
 {
-    // Solo desarrollo local; en ambientes reales el esquema va por migraciones.
-    await app.Services.EnsurePersistenceSchemaAsync();
+    await app.Services.MigratePersistenceAsync();
 }
 
 app.UsePragmaHelpers();
-app.UseAccountsApiErrors();
+app.UseAccountsApi();
 
-if (app.Environment.IsDevelopment())
-{
-    app.MapOpenApi();
-}
-
-app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
-app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") });
+// Health checks are the only anonymous endpoints (besides the OpenAPI document when it is enabled).
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false }).AllowAnonymous();
+app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") }).AllowAnonymous();
 app.MapAccountEndpoints();
+//#if (bian)
+app.MapBianCurrentAccountEndpoints(); // profile:bian
+//#endif
 
 await app.RunAsync();
