@@ -23,8 +23,11 @@ public sealed partial class CorrelationIdMiddleware(RequestDelegate next, ILogge
         ArgumentNullException.ThrowIfNull(context);
         var incoming = context.Request.Headers[HeaderName].ToString();
 
-        // Only a bounded format is accepted: prevents log and header injection.
-        var correlationId = SafeId().IsMatch(incoming) ? incoming : Guid.NewGuid().ToString();
+        // Only a bounded format is accepted: prevents log and header injection. The regex already rules out
+        // line breaks; removing them explicitly also makes the sanitization visible to static analysis (CodeQL cs/log-forging).
+        var correlationId = SafeId().IsMatch(incoming)
+            ? incoming.Replace("\r", string.Empty, StringComparison.Ordinal).Replace("\n", string.Empty, StringComparison.Ordinal)
+            : Guid.NewGuid().ToString();
         context.Items[ItemKey] = correlationId;
         context.Response.OnStarting(() =>
         {
