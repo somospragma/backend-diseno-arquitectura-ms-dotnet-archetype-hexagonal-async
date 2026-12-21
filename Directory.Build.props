@@ -1,5 +1,5 @@
 <Project>
-  <!-- Configuracion comun a todos los proyectos de la solucion. -->
+  <!-- Settings shared by every project in the solution. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
@@ -7,15 +7,15 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <InvariantGlobalization>true</InvariantGlobalization>
 
-    <!-- Calidad: los warnings rompen el build y se aplican los analizadores de .NET. -->
+    <!-- Quality: warnings break the build and the .NET analyzers are enforced. -->
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AnalysisLevel>latest</AnalysisLevel>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <!-- CS1591: no se exige XML doc en cada miembro publico. -->
+    <!-- CS1591: XML docs are not required on every public member. -->
     <NoWarn>$(NoWarn);CS1591</NoWarn>
 
-    <!-- Supply chain: lockfiles para restores reproducibles y auditoria de vulnerabilidades. -->
+    <!-- Supply chain: lock files for reproducible restores and vulnerability auditing. -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
@@ -25,4 +25,10 @@
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
     <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
   </PropertyGroup>
+  <!-- Static analysis: banned blocking/time APIs (RS0030) and cyclomatic complexity (CA1502, see CodeMetricsConfig.txt). -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="all" />
+    <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.txt" />
+    <AdditionalFiles Include="$(MSBuildThisFileDirectory)CodeMetricsConfig.txt" />
+  </ItemGroup>
 </Project>

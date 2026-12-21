@@ -1,0 +1,2 @@
+# Maximum cyclomatic complexity per member (CA1502). The default threshold is 25.
+CA1502: 15

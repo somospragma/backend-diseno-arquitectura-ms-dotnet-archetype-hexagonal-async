@@ -1,93 +1,99 @@
-using System.Collections.Concurrent;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using NSubstitute;
-using Pragma.Accounts.Domain.Model;
-using Pragma.Accounts.Domain.Ports;
+using Pragma.Accounts.Domain.Ports.Accounts;
+using Pragma.Accounts.Tests.TestSupport;
 
 namespace Pragma.Accounts.Tests.Api;
 
-/// <summary>Levanta la aplicacion real con los driven adapters reemplazados por dobles en memoria.</summary>
-public sealed class AccountsApiFactory : WebApplicationFactory<Program>
+/// <summary>
+/// Starts the real application with the driven adapters replaced by in-memory doubles and the Entra ID
+/// JWT scheme replaced by <see cref="TestAuthHandler"/>.
+/// </summary>
+public class AccountsApiFactory : WebApplicationFactory<Program>
 {
-    public InMemoryAccountGateway Accounts { get; } = new();
+    public InMemoryAccountRepository Accounts { get; } = new();
 
-    public List<AccountEvent> PublishedEvents { get; } = [];
+    public RecordingPublisher Publisher { get; } = new();
+
+    public InMemoryIdempotencyStore Idempotency { get; } = new();
 
     public ICreditScoreGateway CreditScores { get; } = Substitute.For<ICreditScoreGateway>();
+
+    /// <summary>Extra configuration for derived factories (rate limit, CORS, feature flags...).</summary>
+    protected virtual IReadOnlyDictionary<string, string?> ExtraSettings => new Dictionary<string, string?>();
+
+    public HttpClient CreateClientFor(string oid, params string[] roles)
+    {
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Add(TestAuthHandler.OidHeader, oid);
+        if (roles.Length > 0)
+        {
+            client.DefaultRequestHeaders.Add(TestAuthHandler.RolesHeader, string.Join(',', roles));
+        }
+
+        return client;
+    }
+
+    public HttpClient CreateOwnerClient() => CreateClientFor(TestData.OwnerId);
+
+    public HttpClient CreateAdminClient() => CreateClientFor(TestData.AdminId, "Accounts.Admin");
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
-        builder.UseSetting("ConnectionStrings:Accounts", "Host=localhost;Database=accounts_test");
-        builder.UseSetting("ConnectionStrings:Redis", "localhost:6379");
-        builder.UseSetting("Messaging:Sqs:QueueUrl", "https://sqs.us-east-1.amazonaws.com/000000000000/accounts");
+        var settings = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Accounts"] = "Host=localhost;Database=accounts_test",
+            ["ConnectionStrings:Redis"] = "localhost:6379",
+            ["Messaging:ServiceBus:ConnectionString"] = "Endpoint=sb://localhost/;SharedAccessKeyName=test;SharedAccessKey=" + Convert.ToBase64String("test-key"u8),
+            ["Outbox:DispatcherEnabled"] = "false",
+            ["CreditScore:BaseUrl"] = "https://credit-score.test",
+            ["AzureAd:TenantId"] = "00000000-0000-0000-0000-000000000001",
+            ["AzureAd:ClientId"] = "00000000-0000-0000-0000-000000000002",
+            ["OpenApi:Enabled"] = "true",
+            ["RateLimiting:PermitLimit"] = "100000",
+        };
+        foreach (var (key, value) in ExtraSettings)
+        {
+            settings[key] = value;
+        }
+
+        foreach (var (key, value) in settings)
+        {
+            builder.UseSetting(key, value);
+        }
+
         builder.ConfigureTestServices(services =>
         {
-            services.RemoveAll<IAccountGateway>();
+            services.RemoveAll<IAccountRepository>();
             services.RemoveAll<ICacheGateway>();
             services.RemoveAll<IEventPublisher>();
+            services.RemoveAll<IUnitOfWork>();
+            services.RemoveAll<IIdempotencyStore>();
             services.RemoveAll<ICreditScoreGateway>();
-            services.AddSingleton<IAccountGateway>(Accounts);
+            services.AddSingleton<IAccountRepository>(Accounts);
             services.AddSingleton<ICacheGateway, NoCache>();
-            services.AddSingleton<IEventPublisher>(new RecordingPublisher(PublishedEvents));
+            services.AddSingleton<IEventPublisher>(Publisher);
+            services.AddSingleton<IUnitOfWork, PassthroughUnitOfWork>();
+            services.AddSingleton<IIdempotencyStore>(Idempotency);
             services.AddSingleton(CreditScores);
+
+            ConfigureAuthentication(services);
         });
     }
 
-    public sealed class InMemoryAccountGateway : IAccountGateway
-    {
-        private readonly ConcurrentDictionary<string, Account> _store = new();
-
-        public Task<Account> SaveAsync(Account account, CancellationToken cancellationToken)
-        {
-            _store[account.Id] = account;
-            return Task.FromResult(account);
-        }
-
-        public Task<Account?> FindByIdAsync(string id, CancellationToken cancellationToken) =>
-            Task.FromResult(_store.TryGetValue(id, out var account) ? account : null);
-
-        public Task<IReadOnlyList<Account>> FindAllAsync(int limit, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<Account>>(_store.Values.OrderBy(a => a.Id, StringComparer.Ordinal).Take(limit).ToList());
-
-        public Task<bool> ExistsByIdAsync(string id, CancellationToken cancellationToken) => Task.FromResult(_store.ContainsKey(id));
-
-        public Task DeleteByIdAsync(string id, CancellationToken cancellationToken)
-        {
-            _store.TryRemove(id, out _);
-            return Task.CompletedTask;
-        }
-
-        public Task<IReadOnlyList<Account>> SearchAsync(AccountSearchCriteria criteria, int limit, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<Account>>(_store.Values
-                .Where(a => criteria.Status is null || a.Status == criteria.Status)
-                .Take(limit)
-                .ToList());
-    }
-
-    private sealed class NoCache : ICacheGateway
-    {
-        public Task<Account?> GetAsync(string id, CancellationToken cancellationToken) => Task.FromResult<Account?>(null);
-
-        public Task SetAsync(Account account, CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task EvictAsync(string id, CancellationToken cancellationToken) => Task.CompletedTask;
-    }
-
-    private sealed class RecordingPublisher(List<AccountEvent> sink) : IEventPublisher
-    {
-        public Task PublishAsync(AccountEvent accountEvent, CancellationToken cancellationToken)
-        {
-            lock (sink)
+    /// <summary>By default the Entra ID JWT scheme is replaced by a header-driven test handler.</summary>
+    protected virtual void ConfigureAuthentication(IServiceCollection services) =>
+        services.AddAuthentication(options =>
             {
-                sink.Add(accountEvent);
-            }
-
-            return Task.CompletedTask;
-        }
-    }
+                options.DefaultScheme = TestAuthHandler.SchemeName;
+                options.DefaultAuthenticateScheme = TestAuthHandler.SchemeName;
+                options.DefaultChallengeScheme = TestAuthHandler.SchemeName;
+            })
+            .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
 }

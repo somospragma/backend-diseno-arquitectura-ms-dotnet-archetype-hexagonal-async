@@ -1,9 +1,11 @@
+using Pragma.Accounts.Domain.Model.Sensitive;
+
 namespace Pragma.Accounts.Infrastructure.Helpers;
 
-/// <summary>Enmascaramiento de datos sensibles para logs y respuestas.</summary>
+/// <summary>Masking of sensitive data for logs and responses.</summary>
 public static class DataMasker
 {
-    /// <summary>j***@dominio.com: conserva la primera letra y el dominio.</summary>
+    /// <summary>j***@domain.com: keeps the first letter and the domain.</summary>
     public static string MaskEmail(string? email)
     {
         if (string.IsNullOrWhiteSpace(email))
@@ -15,7 +17,7 @@ public static class DataMasker
         return at <= 0 ? Full(email) : string.Concat(email.AsSpan(0, 1), "***", email.AsSpan(at));
     }
 
-    /// <summary>****1234: conserva los ultimos cuatro caracteres.</summary>
+    /// <summary>****1234: keeps the last four characters.</summary>
     public static string MaskLastFour(string? value)
     {
         if (string.IsNullOrEmpty(value))
@@ -27,4 +29,12 @@ public static class DataMasker
     }
 
     public static string Full(string? value) => string.IsNullOrEmpty(value) ? string.Empty : "****";
+
+    /// <summary>Applies the strategy declared by the [Sensitive] attribute.</summary>
+    public static string Mask(string? value, MaskingStrategy strategy) => strategy switch
+    {
+        MaskingStrategy.Email => MaskEmail(value),
+        MaskingStrategy.LastFour => MaskLastFour(value),
+        _ => Full(value),
+    };
 }

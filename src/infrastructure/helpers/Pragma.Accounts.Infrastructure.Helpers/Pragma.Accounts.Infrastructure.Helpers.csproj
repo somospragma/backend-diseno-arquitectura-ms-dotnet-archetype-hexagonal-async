@@ -1,6 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Utilidades transversales de infraestructura: correlacion, cabeceras de seguridad, enmascaramiento. -->
+  <!-- Cross-cutting infrastructure helpers: correlation, security headers, JSON logs, sensitive data masking. -->
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\domain\Pragma.Accounts.Domain.Model\Pragma.Accounts.Domain.Model.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Pragma.Accounts.Tests" />
   </ItemGroup>
 </Project>

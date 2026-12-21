@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Profile cosmos (optional, removable): Azure Cosmos DB implementation of IAccountRepository. Selected with Persistence:Provider=Cosmos. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\domain\Pragma.Accounts.Domain.Ports\Pragma.Accounts.Domain.Ports.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Azure.Identity" />
+    <PackageReference Include="Microsoft.Azure.Cosmos" />
+    <PackageReference Include="Newtonsoft.Json" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+    <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Pragma.Accounts.Tests" />
+  </ItemGroup>
+</Project>

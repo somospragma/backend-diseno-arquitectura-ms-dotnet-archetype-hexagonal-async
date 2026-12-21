@@ -4,7 +4,7 @@
       "Include": "[Pragma.Accounts.*]*",
       "Exclude": "[Pragma.Accounts.Tests]*",
       "ExcludeByAttribute": "GeneratedCodeAttribute,CompilerGeneratedAttribute,ExcludeFromCodeCoverageAttribute",
-      "ExcludeByFile": "**/Program.cs,**/obj/**",
+      "ExcludeByFile": "**/Program.cs,**/obj/**,**/Migrations/**",
       "Format": "cobertura,opencover",
       "ExcludeAssembliesWithoutSources": "MissingAll",
       "Threshold": 90,

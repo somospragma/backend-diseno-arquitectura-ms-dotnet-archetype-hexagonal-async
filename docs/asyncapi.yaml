@@ -1,0 +1,107 @@
+asyncapi: 3.0.0
+info:
+  title: Pragma Accounts events
+  version: 1.0.0
+  description: |
+    Domain events about accounts. They are written to the transactional outbox in the same database
+    transaction as the change and delivered to Azure Service Bus at least once by the outbox dispatcher.
+    The Service Bus message id is the event id, so duplicate detection removes redeliveries.
+servers:
+  production:
+    host: '{namespace}.servicebus.windows.net'
+    protocol: amqps
+    description: Azure Service Bus namespace. Authentication with Microsoft Entra ID (managed identity).
+    variables:
+      namespace:
+        description: Name of the Service Bus namespace of the environment.
+channels:
+  accountEvents:
+    address: account-events
+    description: Queue that receives every account event.
+    messages:
+      accountCreated:
+        $ref: '#/components/messages/accountCreated'
+      accountUpdated:
+        $ref: '#/components/messages/accountUpdated'
+      accountDeleted:
+        $ref: '#/components/messages/accountDeleted'
+operations:
+  publishAccountEvents:
+    action: send
+    channel:
+      $ref: '#/channels/accountEvents'
+    summary: Publishes ACCOUNT_CREATED, ACCOUNT_UPDATED and ACCOUNT_DELETED.
+components:
+  messages:
+    accountCreated:
+      name: ACCOUNT_CREATED
+      title: An account was opened
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/accountEvent'
+      bindings:
+        amqp:
+          messageType: ACCOUNT_CREATED
+      examples:
+        - payload:
+            accountId: 0197e4c2-7a51-7c3e-9d1b-1f6a5b0c9d21
+            eventId: 0197e4c2-7a52-7a10-8b22-3c4d5e6f7a81
+            type: ACCOUNT_CREATED
+            occurredAt: '2026-01-15T10:00:00+00:00'
+            schemaVersion: '1.0'
+    accountUpdated:
+      name: ACCOUNT_UPDATED
+      title: An account was replaced or patched
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/accountEvent'
+      examples:
+        - payload:
+            accountId: 0197e4c2-7a51-7c3e-9d1b-1f6a5b0c9d21
+            eventId: 0197e4c3-1b10-7e55-a0c1-9a8b7c6d5e41
+            type: ACCOUNT_UPDATED
+            occurredAt: '2026-01-15T11:30:00+00:00'
+            schemaVersion: '1.0'
+    accountDeleted:
+      name: ACCOUNT_DELETED
+      title: An account was soft deleted
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/accountEvent'
+      examples:
+        - payload:
+            accountId: 0197e4c2-7a51-7c3e-9d1b-1f6a5b0c9d21
+            eventId: 0197e4c4-0c20-7f01-b3d2-8a7b6c5d4e31
+            type: ACCOUNT_DELETED
+            occurredAt: '2026-01-16T09:00:00+00:00'
+            schemaVersion: '1.0'
+  schemas:
+    accountEvent:
+      description: |
+        Versioned envelope. The authoritative JSON Schema is docs/schemas/account-event.v1.schema.json
+        (generated from the code and checked by a contract test).
+      type: object
+      required: [accountId, eventId, type, occurredAt, schemaVersion]
+      properties:
+        accountId:
+          type: string
+          description: Affected account.
+        eventId:
+          type: string
+          description: Unique event id (UUID v7). Also the Service Bus message id.
+        type:
+          type: string
+          enum: [ACCOUNT_CREATED, ACCOUNT_UPDATED, ACCOUNT_DELETED]
+        occurredAt:
+          type: string
+          format: date-time
+        schemaVersion:
+          type: string
+          description: Version of the event contract (major.minor).
+          examples: ['1.0']
+x-message-properties:
+  description: Service Bus application properties set on every message.
+  properties:
+    eventType: Same value as the type field.
+    schemaVersion: Same value as the schemaVersion field.
+    correlationId: X-Correlation-Id of the request that produced the event (when present).

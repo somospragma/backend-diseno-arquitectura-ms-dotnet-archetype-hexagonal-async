@@ -1,0 +1,33 @@
+name: load-test
+# Manual load test (k6) against a TEST environment. Not part of any deployment: the URL and the token are inputs/secrets.
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: Base URL of the test environment (never production)
+        required: true
+      target_rps:
+        description: Arrival rate (requests per second)
+        default: '50'
+      duration:
+        description: Duration (k6 format, for example 2m)
+        default: 2m
+permissions:
+  contents: read
+jobs:
+  k6:
+    name: k6 thresholds (p95/p99, errors, throughput)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run k6
+        env:
+          BASE_URL: ${{ inputs.base_url }}
+          TARGET_RPS: ${{ inputs.target_rps }}
+          DURATION: ${{ inputs.duration }}
+          ACCESS_TOKEN: ${{ secrets.LOAD_TEST_ACCESS_TOKEN }}
+        run: |
+          docker run --rm -v "$PWD/tests/load:/load:ro" \
+            -e BASE_URL -e TARGET_RPS -e DURATION -e ACCESS_TOKEN \
+            grafana/k6:1.4.2@sha256:3656673de3f30424e8ebcfa46acd9558d83b6a43612d0f668ffeac953950c6c7 \
+            run /load/accounts.js

@@ -4,4 +4,7 @@
     <ProjectReference Include="..\Pragma.Accounts.Domain.Model\Pragma.Accounts.Domain.Model.csproj" />
     <ProjectReference Include="..\Pragma.Accounts.Domain.Ports\Pragma.Accounts.Domain.Ports.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Pragma.Accounts.Tests" />
+  </ItemGroup>
 </Project>

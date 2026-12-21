@@ -1,16 +1,20 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Pragma.Accounts.Domain.Model.Exceptions;
-using Pragma.Accounts.Domain.UseCases;
+using Pragma.Accounts.Domain.UseCases.Accounts;
 
 namespace Pragma.Accounts.Infrastructure.Api;
 
 /// <summary>
-/// Endpoints de cuentas: GET, POST, PUT, PATCH, DELETE y el metodo QUERY
-/// (busqueda con body, draft IETF httpbis-safe-method-w-body).
+/// Account endpoints: GET, POST, PUT, PATCH, DELETE and the QUERY method (search with a body,
+/// IETF draft httpbis-safe-method-w-body). Every route requires authentication (deny by default).
 /// </summary>
 public static class AccountEndpoints
 {
@@ -20,35 +24,72 @@ public static class AccountEndpoints
     public static IEndpointRouteBuilder MapAccountEndpoints(this IEndpointRouteBuilder routes)
     {
         ArgumentNullException.ThrowIfNull(routes);
-        var group = routes.MapGroup(BasePath).WithTags("Accounts");
+        var group = routes.MapGroup(BasePath)
+            .WithTags("Accounts")
+            .RequireRateLimiting(RateLimitSettings.PolicyName)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests);
 
-        group.MapGet("/", FindAllAsync).WithName("ListAccounts");
+        group.MapGet("/", ListAsync).WithName("ListAccounts");
         group.MapGet("/{id}", FindByIdAsync).WithName("GetAccount").ProducesProblem(StatusCodes.Status404NotFound);
-        group.MapPost("/", CreateAsync).WithName("CreateAccount").ProducesValidationProblem().ProducesProblem(StatusCodes.Status409Conflict);
-        group.MapPut("/{id}", UpdateAsync).WithName("UpdateAccount").ProducesValidationProblem().ProducesProblem(StatusCodes.Status404NotFound);
-        group.MapPatch("/{id}", PatchAsync).WithName("PatchAccount").ProducesValidationProblem().ProducesProblem(StatusCodes.Status404NotFound);
-        group.MapDelete("/{id}", DeleteAsync).WithName("DeleteAccount").ProducesProblem(StatusCodes.Status404NotFound);
-        group.MapMethods("/search", ["QUERY"], SearchAsync).WithName("SearchAccounts");
+        group.MapPost("/", CreateAsync).WithName("CreateAccount")
+            .AddEndpointFilter<IdempotencyFilter>()
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
+        group.MapPut("/{id}", UpdateAsync).WithName("UpdateAccount").ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed)
+            .ProducesProblem(StatusCodes.Status428PreconditionRequired);
+        group.MapPatch("/{id}", PatchAsync).WithName("PatchAccount").ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed)
+            .ProducesProblem(StatusCodes.Status428PreconditionRequired);
+        group.MapDelete("/{id}", DeleteAsync).WithName("DeleteAccount")
+            .RequireAuthorization(Policies.AccountsAdmin)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed);
+        group.MapMethods("/search", ["QUERY"], SearchAsync).WithName("SearchAccounts")
+            .AddEndpointFilter(new FeatureGateFilter(FeatureNames.AccountSearch));
         group.MapGet("/{id}/credit-score", CreditScoreAsync).WithName("GetCreditScore")
-            .ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+            .AddEndpointFilter(new FeatureGateFilter(FeatureNames.CreditScore))
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        if (routes.ServiceProvider.GetRequiredService<IOptions<OpenApiSettings>>().Value.Enabled)
+        {
+            routes.MapOpenApi(ApiServiceCollectionExtensions.OpenApiDocumentPath).AllowAnonymous();
+        }
+
         return routes;
     }
 
-    internal static async Task<Ok<List<AccountResponse>>> FindAllAsync(
-        [FromServices] GetAccountUseCase useCase, CancellationToken ct, [FromQuery] int limit = DefaultLimit)
+    internal static async Task<Ok<PageResponse<AccountResponse>>> ListAsync(
+        ClaimsPrincipal user,
+        [FromServices] ListAccountsUseCase useCase,
+        CancellationToken ct,
+        [FromQuery] int limit = DefaultLimit,
+        [FromQuery] string? cursor = null)
     {
-        var accounts = await useCase.FindAllAsync(limit, ct).ConfigureAwait(false);
-        return TypedResults.Ok(accounts.Select(AccountRestMapper.ToResponse).ToList());
+        var page = await useCase.ExecuteAsync(CallerResolver.From(user), Cursor.Decode(cursor), limit, ct).ConfigureAwait(false);
+        return TypedResults.Ok(AccountRestMapper.ToResponse(page));
     }
 
-    internal static async Task<Ok<AccountResponse>> FindByIdAsync(string id, [FromServices] GetAccountUseCase useCase, CancellationToken ct)
+    internal static async Task<Ok<AccountResponse>> FindByIdAsync(
+        string id, ClaimsPrincipal user, HttpContext http, [FromServices] GetAccountUseCase useCase, CancellationToken ct)
     {
-        var account = await useCase.ExecuteAsync(id, ct).ConfigureAwait(false);
+        var account = await useCase.ExecuteAsync(id, CallerResolver.From(user), ct).ConfigureAwait(false);
+        http.Response.Headers.ETag = ETags.Format(account.Version);
         return TypedResults.Ok(AccountRestMapper.ToResponse(account));
     }
 
     internal static async Task<Results<Created<AccountResponse>, ValidationProblem>> CreateAsync(
-        [FromBody] AccountRequest request, [FromServices] CreateAccountUseCase useCase, CancellationToken ct)
+        [FromBody] AccountRequest request,
+        ClaimsPrincipal user,
+        HttpContext http,
+        [FromServices] CreateAccountUseCase useCase,
+        CancellationToken ct)
     {
         var errors = RequestValidator.Validate(request);
         if (errors.Count > 0)
@@ -56,12 +97,18 @@ public static class AccountEndpoints
             return Validation(errors);
         }
 
-        var created = await useCase.ExecuteAsync(AccountRestMapper.ToDomain(request), ct).ConfigureAwait(false);
-        return TypedResults.Created($"{BasePath}/{created.Id}", AccountRestMapper.ToResponse(created));
+        var created = await useCase.ExecuteAsync(AccountRestMapper.ToNewAccount(request), CallerResolver.From(user), ct).ConfigureAwait(false);
+        http.Response.Headers.ETag = ETags.Format(created.Version);
+        return TypedResults.Created($"{BasePath}/{created.Id.Value}", AccountRestMapper.ToResponse(created));
     }
 
     internal static async Task<Results<Ok<AccountResponse>, ValidationProblem>> UpdateAsync(
-        string id, [FromBody] AccountRequest request, [FromServices] UpdateAccountUseCase useCase, CancellationToken ct)
+        string id,
+        [FromBody] AccountRequest request,
+        ClaimsPrincipal user,
+        HttpContext http,
+        [FromServices] UpdateAccountUseCase useCase,
+        CancellationToken ct)
     {
         var errors = RequestValidator.Validate(request);
         if (errors.Count > 0)
@@ -69,12 +116,19 @@ public static class AccountEndpoints
             return Validation(errors);
         }
 
-        var updated = await useCase.ExecuteAsync(id, AccountRestMapper.ToDomain(request), ct).ConfigureAwait(false);
+        var version = ETags.ParseIfMatch(http.Request, required: true)!.Value;
+        var updated = await useCase.ExecuteAsync(id, AccountRestMapper.ToChanges(request), version, CallerResolver.From(user), ct).ConfigureAwait(false);
+        http.Response.Headers.ETag = ETags.Format(updated.Version);
         return TypedResults.Ok(AccountRestMapper.ToResponse(updated));
     }
 
     internal static async Task<Results<Ok<AccountResponse>, ValidationProblem>> PatchAsync(
-        string id, [FromBody] AccountPatchRequest request, [FromServices] PatchAccountUseCase useCase, CancellationToken ct)
+        string id,
+        [FromBody] AccountPatchRequest request,
+        ClaimsPrincipal user,
+        HttpContext http,
+        [FromServices] PatchAccountUseCase useCase,
+        CancellationToken ct)
     {
         var errors = RequestValidator.Validate(request);
         if (errors.Count > 0)
@@ -82,27 +136,37 @@ public static class AccountEndpoints
             return Validation(errors);
         }
 
-        var patched = await useCase.ExecuteAsync(id, AccountRestMapper.ToDomain(request), ct).ConfigureAwait(false);
+        var version = ETags.ParseIfMatch(http.Request, required: true)!.Value;
+        var patched = await useCase.ExecuteAsync(id, AccountRestMapper.ToDomain(request), version, CallerResolver.From(user), ct).ConfigureAwait(false);
+        http.Response.Headers.ETag = ETags.Format(patched.Version);
         return TypedResults.Ok(AccountRestMapper.ToResponse(patched));
     }
 
-    internal static async Task<NoContent> DeleteAsync(string id, [FromServices] DeleteAccountUseCase useCase, CancellationToken ct)
+    internal static async Task<NoContent> DeleteAsync(
+        string id, ClaimsPrincipal user, HttpContext http, [FromServices] DeleteAccountUseCase useCase, CancellationToken ct)
     {
-        await useCase.ExecuteAsync(id, ct).ConfigureAwait(false);
+        var version = ETags.ParseIfMatch(http.Request, required: false);
+        await useCase.ExecuteAsync(id, version, CallerResolver.From(user), ct).ConfigureAwait(false);
         return TypedResults.NoContent();
     }
 
-    internal static async Task<Ok<List<AccountResponse>>> SearchAsync(
-        [FromBody] AccountSearchRequest request, [FromServices] SearchAccountsUseCase useCase, CancellationToken ct,
-        [FromQuery] int limit = DefaultLimit)
+    internal static async Task<Ok<PageResponse<AccountResponse>>> SearchAsync(
+        [FromBody] AccountSearchRequest request,
+        ClaimsPrincipal user,
+        [FromServices] SearchAccountsUseCase useCase,
+        CancellationToken ct,
+        [FromQuery] int limit = DefaultLimit,
+        [FromQuery] string? cursor = null)
     {
-        var accounts = await useCase.ExecuteAsync(AccountRestMapper.ToDomain(request), limit, ct).ConfigureAwait(false);
-        return TypedResults.Ok(accounts.Select(AccountRestMapper.ToResponse).ToList());
+        var page = await useCase.ExecuteAsync(AccountRestMapper.ToDomain(request), CallerResolver.From(user), Cursor.Decode(cursor), limit, ct)
+            .ConfigureAwait(false);
+        return TypedResults.Ok(AccountRestMapper.ToResponse(page));
     }
 
-    internal static async Task<Ok<CreditScoreResponse>> CreditScoreAsync(string id, [FromServices] GetCreditScoreUseCase useCase, CancellationToken ct)
+    internal static async Task<Ok<CreditScoreResponse>> CreditScoreAsync(
+        string id, ClaimsPrincipal user, [FromServices] GetCreditScoreUseCase useCase, CancellationToken ct)
     {
-        var score = await useCase.ExecuteAsync(id, ct).ConfigureAwait(false);
+        var score = await useCase.ExecuteAsync(id, CallerResolver.From(user), ct).ConfigureAwait(false);
         return TypedResults.Ok(AccountRestMapper.ToResponse(score));
     }
 

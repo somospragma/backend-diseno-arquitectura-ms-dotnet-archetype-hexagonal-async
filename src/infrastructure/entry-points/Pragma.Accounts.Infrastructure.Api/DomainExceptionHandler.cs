@@ -8,8 +8,8 @@ using Pragma.Accounts.Infrastructure.Helpers;
 namespace Pragma.Accounts.Infrastructure.Api;
 
 /// <summary>
-/// Traduce excepciones a RFC 7807 (application/problem+json) con el codigo de negocio
-/// en la extension "code". Los errores inesperados no filtran detalles internos.
+/// Translates exceptions to RFC 7807 (application/problem+json) with the business code in the
+/// "code" extension. Unexpected errors never leak internal details (fail closed, generic message).
 /// </summary>
 internal sealed partial class DomainExceptionHandler(
     IProblemDetailsService problemDetails,
@@ -19,6 +19,13 @@ internal sealed partial class DomainExceptionHandler(
     {
         [ErrorCatalog.AccountNotFound.Code] = StatusCodes.Status404NotFound,
         [ErrorCatalog.AccountAlreadyExists.Code] = StatusCodes.Status409Conflict,
+        [ErrorCatalog.IdempotencyRequestInProgress.Code] = StatusCodes.Status409Conflict,
+        [ErrorCatalog.IdempotencyKeyReused.Code] = StatusCodes.Status422UnprocessableEntity,
+        [ErrorCatalog.Forbidden.Code] = StatusCodes.Status403Forbidden,
+        [ErrorCatalog.PreconditionFailed.Code] = StatusCodes.Status412PreconditionFailed,
+        [ErrorCatalog.PreconditionRequired.Code] = StatusCodes.Status428PreconditionRequired,
+        [ErrorCatalog.TooManyRequests.Code] = StatusCodes.Status429TooManyRequests,
+        [ErrorCatalog.DatabaseUnavailable.Code] = StatusCodes.Status503ServiceUnavailable,
         [ErrorCatalog.AccountInvalidState.Code] = StatusCodes.Status422UnprocessableEntity,
         [ErrorCatalog.ValidationError.Code] = StatusCodes.Status400BadRequest,
         [ErrorCatalog.EventPublisherUnavailable.Code] = StatusCodes.Status503ServiceUnavailable,

@@ -45,8 +45,37 @@ dotnet_naming_symbols.private_static_readonly.applicable_accessibilities = priva
 dotnet_naming_symbols.private_static_readonly.required_modifiers = static, readonly
 dotnet_naming_style.pascal.capitalization = pascal_case
 
+# Interfaces con prefijo I
+dotnet_naming_rule.interfaces_start_with_i.symbols = interfaces
+dotnet_naming_rule.interfaces_start_with_i.style = begins_with_i
+dotnet_naming_rule.interfaces_start_with_i.severity = warning
+dotnet_naming_symbols.interfaces.applicable_kinds = interface
+dotnet_naming_symbols.interfaces.applicable_accessibilities = *
+dotnet_naming_style.begins_with_i.required_prefix = I
+dotnet_naming_style.begins_with_i.capitalization = pascal_case
+# Tipos, miembros publicos y metodos en PascalCase
+dotnet_naming_rule.types_pascal.symbols = types
+dotnet_naming_rule.types_pascal.style = pascal
+dotnet_naming_rule.types_pascal.severity = warning
+dotnet_naming_symbols.types.applicable_kinds = class, struct, enum, delegate
+dotnet_naming_symbols.types.applicable_accessibilities = *
+dotnet_naming_rule.members_pascal.symbols = members
+dotnet_naming_rule.members_pascal.style = pascal
+dotnet_naming_rule.members_pascal.severity = warning
+dotnet_naming_symbols.members.applicable_kinds = method, property, event
+dotnet_naming_symbols.members.applicable_accessibilities = *
 # Seguridad y fiabilidad: estos analizadores rompen el build
 dotnet_diagnostic.CA2100.severity = error
 dotnet_diagnostic.CA5350.severity = error
 dotnet_diagnostic.CA5351.severity = error
 dotnet_diagnostic.CA2016.severity = warning
+dotnet_diagnostic.RS0030.severity = error
+# Cyclomatic complexity (threshold in CodeMetricsConfig.txt)
+dotnet_diagnostic.CA1502.severity = warning
+# EF Core migrations are generated: skip analyzers and style rules.
+[**/Migrations/*.cs]
+generated_code = true
+# Files generated into obj/ (for example the xUnit entry point) are not subject to the banned API rule.
+[**/obj/**/*.cs]
+generated_code = true
+dotnet_diagnostic.RS0030.severity = none
