@@ -8,7 +8,7 @@ The global threshold (90 %) is enforced separately by coverlet (tests/Pragma.Acc
 Usage: python3 scripts/check-domain-coverage.py [--threshold 90] [--results TestResults]
 """
 import argparse
-import glob
+from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
 
@@ -21,7 +21,12 @@ def main() -> int:
     parser.add_argument("--results", default="TestResults", help="folder with the coverage.cobertura*.xml report")
     args = parser.parse_args()
 
-    reports = sorted(glob.glob(f"{args.results}/coverage.cobertura*.xml"))
+    workspace = Path.cwd().resolve()
+    results = Path(args.results).resolve()
+    if not results.is_relative_to(workspace):
+        print(f"--results must be a folder inside {workspace}", file=sys.stderr)
+        return 2
+    reports = sorted(str(p) for p in results.glob("coverage.cobertura*.xml"))
     if not reports:
         print(f"no Cobertura report in {args.results}: run `dotnet test --solution Pragma.Accounts.slnx -c Release --coverlet` first", file=sys.stderr)
         return 2

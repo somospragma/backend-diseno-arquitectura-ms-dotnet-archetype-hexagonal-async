@@ -17,7 +17,7 @@ sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
 fetch() {
-  curl --fail --silent --show-error --location "https://raw.githubusercontent.com/${REPOSITORY}/${COMMIT}/$1" --output "$2"
+  curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location "https://raw.githubusercontent.com/${REPOSITORY}/${COMMIT}/$1" --output "$2"
 }
 mkdir -p "$TARGET/asyncapi"
 fetch "$OPENAPI_PATH" "$TARGET/CurrentAccount.yaml"
