@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # --- Stage 1: build ---
 # Images are pinned to a patch version and to the digest of that tag (immutable). Dependabot (docker ecosystem) proposes updates.
-FROM mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0.101@sha256:2a660309f71c98a08ed4f643fa97af262918c1ceb692121c05b08ad9b5e36e01 AS build
 WORKDIR /src
 COPY global.json Directory.Build.props Directory.Packages.props BannedSymbols.txt CodeMetricsConfig.txt .editorconfig ./
 COPY src/ src/
