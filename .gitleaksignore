@@ -1,0 +1,2 @@
+# Token JWT de prueba (no es un secreto) en un commit previo del historial; el test ya no lo contiene literal.
+396dce3e659b5e7a2fbe57a5a2739dcfbfda51f5:tests/Pragma.Accounts.Tests/Infrastructure/HelpersTests.cs:jwt:85

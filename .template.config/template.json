@@ -292,6 +292,7 @@
         ".template.config/**",
         "Pragma.Archetypes.Templates.csproj",
         "REPORTE-DDD.md",
+        ".gitleaksignore",
         "**/bin/**",
         "**/obj/**",
         "**/TestResults/**",
