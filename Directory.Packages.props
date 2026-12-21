@@ -48,7 +48,7 @@
     <PackageVersion Include="Testcontainers.Redis" Version="4.17.0" />
     <PackageVersion Include="TngTech.ArchUnitNET" Version="0.13.5" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
-    <PackageVersion Include="YamlDotNet" Version="16.3.0" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <PackageVersion Include="xunit.v3" Version="4.0.3" />
   </ItemGroup>
   <!-- Parches de seguridad de transitivas (CentralPackageTransitivePinning): CVE-2026-128145 / GHSA-jhxf-6qff-p2jg
