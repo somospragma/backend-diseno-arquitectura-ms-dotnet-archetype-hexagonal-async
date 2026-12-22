@@ -141,13 +141,16 @@ public sealed class OutboxAndMetricsTests
         });
         listener.Start();
         var accounts = Substitute.For<IAccountRepository>();
-        accounts.SaveAsync(Arg.Any<Account>(), Arg.Any<CancellationToken>()).Returns(call => call.Arg<Account>());
-        accounts.FindByIdAsync("acc-1", _ct).Returns(_ => TestData.Account());
+        accounts.AddAsync(Arg.Any<Account>(), Arg.Any<CancellationToken>())
+            .Returns(call => new Versioned<Account>(call.Arg<Account>(), TestData.Rev(1)));
+        accounts.UpdateAsync(Arg.Any<Account>(), Arg.Any<Revision>(), Arg.Any<CancellationToken>())
+            .Returns(call => new Versioned<Account>(call.Arg<Account>(), TestData.Rev(2)));
+        accounts.FindByIdAsync("acc-1", _ct).Returns(_ => TestData.Stored());
 
         await new CreateAccountUseCase(accounts, Substitute.For<IEventPublisher>(), new PassthroughUnitOfWork(), _clock)
             .ExecuteAsync(TestData.NewAccount(), TestData.Owner, _ct);
         await new PatchAccountUseCase(accounts, new NoCache(), Substitute.For<IEventPublisher>(), new PassthroughUnitOfWork(), _clock)
-            .ExecuteAsync("acc-1", new AccountPatch(Balance: 1m), 1, TestData.Owner, _ct);
+            .ExecuteAsync("acc-1", new AccountPatch(Balance: 1m), TestData.Rev(1), TestData.Owner, _ct);
         await new DeleteAccountUseCase(accounts, new NoCache(), Substitute.For<IEventPublisher>(), new PassthroughUnitOfWork(), _clock)
             .ExecuteAsync("acc-1", null, TestData.Admin, _ct);
         listener.RecordObservableInstruments();

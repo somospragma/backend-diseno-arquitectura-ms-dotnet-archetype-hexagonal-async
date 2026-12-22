@@ -34,19 +34,32 @@ public sealed class DistributedAccountCacheTests
     public async Task SetThenGet_RoundTripsEveryField_AndEvictRemoves()
     {
         var cache = Create(new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())));
-        var account = TestData.Account(version: 4);
+        var account = TestData.Stored(version: 4);
 
         await cache.SetAsync(account, _ct);
         var hit = await cache.GetAsync("acc-1", _ct);
         await cache.EvictAsync("acc-1", _ct);
 
         Assert.NotNull(hit);
-        Assert.Equal(account.Email.Value, hit.Email.Value);
-        Assert.Equal(account.OwnerId, hit.OwnerId);
-        Assert.Equal(4, hit.Version);
-        Assert.Equal(account.Status, hit.Status);
-        Assert.Equal(account.Balance, hit.Balance);
+        Assert.Equal(account.Value.Email.Value, hit.Value.Email.Value);
+        Assert.Equal(account.Value.OwnerId, hit.Value.OwnerId);
+        Assert.Equal(TestData.Rev(4), hit.Revision);
+        Assert.Equal(account.Value.Status, hit.Value.Status);
+        Assert.Equal(account.Value.Balance, hit.Value.Balance);
         Assert.Null(await cache.GetAsync("acc-1", _ct));
+    }
+
+    [Fact]
+    public async Task AnEntryWithoutRevision_IsAMiss()
+    {
+        var store = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
+        var older = """
+            {"id":"acc-1","holderName":"Ana Perez","email":"ana.perez@example.com","accountType":"SAVINGS","balance":100,
+             "status":"ACTIVE","createdAt":"2026-01-15T10:00:00+00:00","ownerId":"owner-0001","version":4}
+            """;
+        await store.SetAsync(DistributedAccountCache.Key("acc-1"), System.Text.Encoding.UTF8.GetBytes(older), new DistributedCacheEntryOptions(), _ct);
+
+        Assert.Null(await Create(store).GetAsync("acc-1", _ct));
     }
 
     [Fact]
@@ -60,7 +73,7 @@ public sealed class DistributedAccountCacheTests
         var cache = Create(broken);
 
         Assert.Null(await cache.GetAsync("acc-1", _ct));
-        await cache.SetAsync(TestData.Account(), _ct);
+        await cache.SetAsync(TestData.Stored(), _ct);
         await cache.EvictAsync("acc-1", _ct);
     }
 

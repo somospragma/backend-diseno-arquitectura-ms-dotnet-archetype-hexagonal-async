@@ -23,8 +23,7 @@ public sealed class Account : AggregateRoot<AccountId>
         AccountStatus status,
         DateTimeOffset createdAt,
         string ownerId,
-        DateTimeOffset? deletedAt,
-        long version)
+        DateTimeOffset? deletedAt)
         : base(id)
     {
         HolderName = holderName;
@@ -35,7 +34,6 @@ public sealed class Account : AggregateRoot<AccountId>
         CreatedAt = createdAt;
         OwnerId = ownerId;
         DeletedAt = deletedAt;
-        Version = version;
     }
 
 
@@ -58,9 +56,6 @@ public sealed class Account : AggregateRoot<AccountId>
     /// <summary>Soft delete marker. A deleted account is invisible to every query.</summary>
     public DateTimeOffset? DeletedAt { get; private set; }
 
-    /// <summary>Optimistic concurrency token, maintained by the persistence adapter. Exposed as ETag.</summary>
-    public long Version { get; }
-
     /// <summary>Opens a new active account.</summary>
     public static Account Open(AccountId id, NewAccount data, string ownerId, DateTimeOffset now)
     {
@@ -76,8 +71,7 @@ public sealed class Account : AggregateRoot<AccountId>
             AccountStatus.Active,
             now,
             ownerId,
-            null,
-            0);
+            null);
         account.Raise(new AccountOpened(DomainEvent.NewEventId(now), id.Value, now));
         return account;
     }
@@ -92,8 +86,7 @@ public sealed class Account : AggregateRoot<AccountId>
         string status,
         DateTimeOffset createdAt,
         string ownerId,
-        DateTimeOffset? deletedAt,
-        long version)
+        DateTimeOffset? deletedAt)
     {
         if (!AccountStatusCodes.TryParse(status, out var parsed))
         {
@@ -101,7 +94,7 @@ public sealed class Account : AggregateRoot<AccountId>
         }
 
         return new Account(
-            AccountId.Of(id), holderName, EmailAddress.Of(email), accountType, Money.Of(balance), parsed, createdAt, ownerId, deletedAt, version);
+            AccountId.Of(id), holderName, EmailAddress.Of(email), accountType, Money.Of(balance), parsed, createdAt, ownerId, deletedAt);
     }
 
     /// <summary>Full replacement of the mutable fields (HTTP PUT). Identity and creation date are kept.</summary>
@@ -158,15 +151,6 @@ public sealed class Account : AggregateRoot<AccountId>
         if (!caller.IsAdmin && !string.Equals(caller.Id, OwnerId, StringComparison.Ordinal))
         {
             throw new ForbiddenException();
-        }
-    }
-
-    /// <summary>Optimistic concurrency: the version the caller saw must be the current one.</summary>
-    public void EnsureVersion(long expectedVersion)
-    {
-        if (expectedVersion != Version)
-        {
-            throw new ConcurrencyException();
         }
     }
 

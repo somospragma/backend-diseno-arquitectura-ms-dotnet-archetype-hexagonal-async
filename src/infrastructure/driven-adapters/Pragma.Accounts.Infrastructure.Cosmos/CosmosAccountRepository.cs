@@ -1,3 +1,4 @@
+using System.Globalization;
 using Pragma.Accounts.Domain.Model.Accounts;
 using Pragma.Accounts.Domain.Model.Accounts.AccountAggregate;
 using Pragma.Accounts.Domain.Model.Exceptions;
@@ -31,44 +32,54 @@ internal interface IAccountDocumentStore
 }
 
 /// <summary>
-/// IAccountRepository on Azure Cosmos DB. Optimistic concurrency: the aggregate version must match the stored
-/// one and the replace carries the document ETag (IfMatchEtag). Soft deleted documents are never returned.
+/// IAccountRepository on Azure Cosmos DB. Optimistic concurrency: the expected revision must match the stored
+/// version and the replace carries the document ETag (IfMatchEtag). Soft deleted documents are never returned.
 /// Pagination is keyset by id, so the REST cursor is the same as with PostgreSQL.
 /// </summary>
 internal sealed class CosmosAccountRepository(IAccountDocumentStore store) : IAccountRepository
 {
-    public async Task<Account> SaveAsync(Account account, CancellationToken cancellationToken)
+    public async Task<Versioned<Account>> AddAsync(Account account, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(account);
-        var existing = await store.ReadAsync(account.Id.Value, cancellationToken).ConfigureAwait(false);
+        var created = AccountDocumentMapper.From(account, version: 1);
         try
         {
-            if (existing is null)
-            {
-                var created = AccountDocumentMapper.From(account, version: 1);
-                await store.CreateAsync(created, cancellationToken).ConfigureAwait(false);
-                return AccountDocumentMapper.ToDomain(created);
-            }
-
-            if (existing.Version != account.Version || string.IsNullOrEmpty(existing.ETag))
-            {
-                throw new ConcurrencyException();
-            }
-
-            var updated = AccountDocumentMapper.From(account, existing.Version + 1);
-            await store.ReplaceAsync(updated, existing.ETag, cancellationToken).ConfigureAwait(false);
-            return AccountDocumentMapper.ToDomain(updated);
+            await store.CreateAsync(created, cancellationToken).ConfigureAwait(false);
         }
         catch (DocumentConflictException)
         {
             throw new ConcurrencyException();
         }
+
+        return AccountDocumentMapper.ToVersioned(created);
     }
 
-    public async Task<Account?> FindByIdAsync(string id, CancellationToken cancellationToken)
+    public async Task<Versioned<Account>> UpdateAsync(Account account, Revision expected, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        var existing = await store.ReadAsync(account.Id.Value, cancellationToken).ConfigureAwait(false);
+        if (existing is null || AccountDocumentMapper.ToRevision(existing.Version) != expected || string.IsNullOrEmpty(existing.ETag))
+        {
+            throw new ConcurrencyException();
+        }
+
+        var updated = AccountDocumentMapper.From(account, existing.Version + 1);
+        try
+        {
+            await store.ReplaceAsync(updated, existing.ETag, cancellationToken).ConfigureAwait(false);
+        }
+        catch (DocumentConflictException)
+        {
+            throw new ConcurrencyException();
+        }
+
+        return AccountDocumentMapper.ToVersioned(updated);
+    }
+
+    public async Task<Versioned<Account>?> FindByIdAsync(string id, CancellationToken cancellationToken)
     {
         var document = await store.ReadAsync(id, cancellationToken).ConfigureAwait(false);
-        return document is null || document.DeletedAt is not null ? null : AccountDocumentMapper.ToDomain(document);
+        return document is null || document.DeletedAt is not null ? null : AccountDocumentMapper.ToVersioned(document);
     }
 
     public async Task<bool> ExistsByIdAsync(string id, CancellationToken cancellationToken) =>
@@ -95,8 +106,12 @@ internal static class AccountDocumentMapper
         document.Status,
         document.CreatedAt,
         document.OwnerId,
-        document.DeletedAt,
-        document.Version);
+        document.DeletedAt);
+
+    public static Versioned<Account> ToVersioned(AccountDocument document) => new(ToDomain(document), ToRevision(document.Version));
+
+    /// <summary>The revision issued by this adapter is the version stored in the document.</summary>
+    public static Revision ToRevision(long version) => new(version.ToString(CultureInfo.InvariantCulture));
 
     /// <summary>Copies the aggregate state. The version is managed by the repository.</summary>
     public static AccountDocument From(Account account, long version) => new()

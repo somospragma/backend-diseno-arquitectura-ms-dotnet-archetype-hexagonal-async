@@ -45,9 +45,12 @@ internal sealed record CachedAccount(
     string Status,
     DateTimeOffset CreatedAt,
     string OwnerId,
-    long Version)
+    string? Revision)
 {
-    public static CachedAccount From(Account account) => new(
+    public static CachedAccount From(Versioned<Account> stored)
+    {
+        var account = stored.Value;
+        return new(
         account.Id.Value,
         account.HolderName,
         account.Email.Value,
@@ -56,9 +59,15 @@ internal sealed record CachedAccount(
         account.Status.ToCode(),
         account.CreatedAt,
         account.OwnerId,
-        account.Version);
+        stored.Revision.Value);
+    }
 
-    public Account ToDomain() => Account.Restore(Id, HolderName, Email, AccountType, Balance, Status, CreatedAt, OwnerId, null, Version);
+    /// <summary>Null for an entry written without a revision (older format): the caller treats it as a miss.</summary>
+    public Versioned<Account>? ToDomain() => string.IsNullOrWhiteSpace(Revision)
+        ? null
+        : new(
+            Account.Restore(Id, HolderName, Email, AccountType, Balance, Status, CreatedAt, OwnerId, null),
+            new Pragma.Accounts.Domain.Ports.Accounts.Revision(Revision));
 }
 
 /// <summary>
@@ -72,7 +81,7 @@ internal sealed partial class DistributedAccountCache(
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public async Task<Account?> GetAsync(string id, CancellationToken cancellationToken)
+    public async Task<Versioned<Account>?> GetAsync(string id, CancellationToken cancellationToken)
     {
         try
         {
@@ -86,14 +95,14 @@ internal sealed partial class DistributedAccountCache(
         }
     }
 
-    public async Task SetAsync(Account account, CancellationToken cancellationToken)
+    public async Task SetAsync(Versioned<Account> account, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(account);
         try
         {
             var bytes = JsonSerializer.SerializeToUtf8Bytes(CachedAccount.From(account), Json);
             var entry = new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = options.Value.Ttl };
-            await cache.SetAsync(Key(account.Id.Value), bytes, entry, cancellationToken).ConfigureAwait(false);
+            await cache.SetAsync(Key(account.Value.Id.Value), bytes, entry, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

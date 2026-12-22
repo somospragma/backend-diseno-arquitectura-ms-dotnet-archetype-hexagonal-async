@@ -1,6 +1,8 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Pragma.Accounts.Domain.Model.Accounts;
 using Pragma.Accounts.Domain.Model.Accounts.AccountAggregate;
+using Pragma.Accounts.Domain.Model.Exceptions;
 using Pragma.Accounts.Domain.Ports.Accounts;
 
 namespace Pragma.Accounts.Infrastructure.Persistence;
@@ -8,38 +10,45 @@ namespace Pragma.Accounts.Infrastructure.Persistence;
 /// <summary>IAccountRepository on EF Core. Reads are untracked; writes use the version column for optimistic concurrency.</summary>
 internal sealed class EfAccountRepository(AccountsDbContext db) : IAccountRepository
 {
-    public Task<Account> SaveAsync(Account account, CancellationToken cancellationToken)
+    public Task<Versioned<Account>> AddAsync(Account account, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(account);
         return DbGuard.RunAsync(async () =>
         {
-            // IgnoreQueryFilters: a soft delete is itself an update of the row.
-            var entity = await db.Accounts.IgnoreQueryFilters()
-                .FirstOrDefaultAsync(a => a.Id == account.Id.Value, cancellationToken).ConfigureAwait(false);
-            if (entity is null)
-            {
-                entity = new AccountEntity { Id = account.Id.Value, Version = 1 };
-                db.Accounts.Add(entity);
-            }
-            else
-            {
-                // UPDATE ... WHERE version = <version the caller loaded>; zero rows means somebody else won.
-                db.Entry(entity).Property(a => a.Version).OriginalValue = account.Version;
-                entity.Version = account.Version + 1;
-            }
-
+            var entity = new AccountEntity { Id = account.Id.Value, Version = 1 };
+            db.Accounts.Add(entity);
             AccountMapper.CopyTo(account, entity);
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-            return AccountMapper.ToDomain(entity);
+            return AccountMapper.ToVersioned(entity);
         });
     }
 
-    public Task<Account?> FindByIdAsync(string id, CancellationToken cancellationToken) =>
+    public Task<Versioned<Account>> UpdateAsync(Account account, Revision expected, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        var version = AccountMapper.ToVersion(expected);
+        return DbGuard.RunAsync(async () =>
+        {
+            // IgnoreQueryFilters: a soft delete is itself an update of the row.
+            var entity = await db.Accounts.IgnoreQueryFilters()
+                .FirstOrDefaultAsync(a => a.Id == account.Id.Value, cancellationToken).ConfigureAwait(false)
+                ?? throw new ConcurrencyException();
+
+            // UPDATE ... WHERE version = <version the caller loaded>; zero rows means somebody else won.
+            db.Entry(entity).Property(a => a.Version).OriginalValue = version;
+            entity.Version = version + 1;
+            AccountMapper.CopyTo(account, entity);
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return AccountMapper.ToVersioned(entity);
+        });
+    }
+
+    public Task<Versioned<Account>?> FindByIdAsync(string id, CancellationToken cancellationToken) =>
         DbGuard.RunAsync(async () =>
         {
             var entity = await db.Accounts.AsNoTracking()
                 .FirstOrDefaultAsync(a => a.Id == id, cancellationToken).ConfigureAwait(false);
-            return entity is null ? null : AccountMapper.ToDomain(entity);
+            return entity is null ? null : AccountMapper.ToVersioned(entity);
         });
 
     public Task<bool> ExistsByIdAsync(string id, CancellationToken cancellationToken) =>
@@ -103,8 +112,16 @@ internal static class AccountMapper
         entity.Status,
         entity.CreatedAt,
         entity.OwnerId,
-        entity.DeletedAt,
-        entity.Version);
+        entity.DeletedAt);
+
+    public static Versioned<Account> ToVersioned(AccountEntity entity) =>
+        new(ToDomain(entity), new Revision(entity.Version.ToString(CultureInfo.InvariantCulture)));
+
+    /// <summary>The revision issued by this adapter is the version column. Anything else cannot match a row.</summary>
+    public static long ToVersion(Revision revision) =>
+        long.TryParse(revision.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var version)
+            ? version
+            : throw new ConcurrencyException();
 
     /// <summary>Copies the domain state to the entity. The version is managed by the gateway.</summary>
     public static void CopyTo(Account account, AccountEntity entity)

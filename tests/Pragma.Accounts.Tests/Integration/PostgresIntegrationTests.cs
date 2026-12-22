@@ -85,15 +85,15 @@ public sealed class PostgresIntegrationTests(PostgresFixture postgres) : IClassF
         await using var scope = Scope();
         var gateway = scope.ServiceProvider.GetRequiredService<IAccountRepository>();
 
-        var saved = await gateway.SaveAsync(Opened("pg-1"), _ct);
-        saved.Apply(new AccountPatch(HolderName: "Renamed"), TestData.Now);
-        var updated = await gateway.SaveAsync(saved, _ct);
+        var saved = await gateway.AddAsync(Opened("pg-1"), _ct);
+        saved.Value.Apply(new AccountPatch(HolderName: "Renamed"), TestData.Now);
+        var updated = await gateway.UpdateAsync(saved.Value, saved.Revision, _ct);
         var found = await gateway.FindByIdAsync("pg-1", _ct);
 
-        Assert.Equal(1, saved.Version);
-        Assert.Equal(2, updated.Version);
-        Assert.Equal("Renamed", found!.HolderName);
-        Assert.Equal(100m, found.Balance.Amount);
+        Assert.Equal(TestData.Rev(1), saved.Revision);
+        Assert.Equal(TestData.Rev(2), updated.Revision);
+        Assert.Equal("Renamed", found!.Value.HolderName);
+        Assert.Equal(100m, found.Value.Balance.Amount);
     }
 
     [Fact]
@@ -103,17 +103,17 @@ public sealed class PostgresIntegrationTests(PostgresFixture postgres) : IClassF
         await using var second = Scope();
         var gatewayA = first.ServiceProvider.GetRequiredService<IAccountRepository>();
         var gatewayB = second.ServiceProvider.GetRequiredService<IAccountRepository>();
-        await gatewayA.SaveAsync(Opened("pg-2"), _ct);
+        await gatewayA.AddAsync(Opened("pg-2"), _ct);
 
         var a = (await gatewayA.FindByIdAsync("pg-2", _ct))!;
         var b = (await gatewayB.FindByIdAsync("pg-2", _ct))!;
-        a.Apply(new AccountPatch(HolderName: "Winner"), TestData.Now);
-        b.Apply(new AccountPatch(HolderName: "Loser"), TestData.Now);
-        await gatewayA.SaveAsync(a, _ct);
+        a.Value.Apply(new AccountPatch(HolderName: "Winner"), TestData.Now);
+        b.Value.Apply(new AccountPatch(HolderName: "Loser"), TestData.Now);
+        await gatewayA.UpdateAsync(a.Value, a.Revision, _ct);
 
-        await Assert.ThrowsAsync<ConcurrencyException>(() => gatewayB.SaveAsync(b, _ct));
+        await Assert.ThrowsAsync<ConcurrencyException>(() => gatewayB.UpdateAsync(b.Value, b.Revision, _ct));
         await using var verify = Scope();
-        Assert.Equal("Winner", (await verify.ServiceProvider.GetRequiredService<IAccountRepository>().FindByIdAsync("pg-2", _ct))!.HolderName);
+        Assert.Equal("Winner", (await verify.ServiceProvider.GetRequiredService<IAccountRepository>().FindByIdAsync("pg-2", _ct))!.Value.HolderName);
     }
 
     [Fact]
@@ -121,9 +121,9 @@ public sealed class PostgresIntegrationTests(PostgresFixture postgres) : IClassF
     {
         await using var scope = Scope();
         var gateway = scope.ServiceProvider.GetRequiredService<IAccountRepository>();
-        var account = await gateway.SaveAsync(Opened("pg-3"), _ct);
-        account.Delete(TestData.Now);
-        await gateway.SaveAsync(account, _ct);
+        var account = await gateway.AddAsync(Opened("pg-3"), _ct);
+        account.Value.Delete(TestData.Now);
+        await gateway.UpdateAsync(account.Value, account.Revision, _ct);
 
         Assert.Null(await gateway.FindByIdAsync("pg-3", _ct));
         Assert.Empty((await gateway.SearchAsync(new AccountSearchCriteria(), null, 10, _ct)).Items);
@@ -138,7 +138,7 @@ public sealed class PostgresIntegrationTests(PostgresFixture postgres) : IClassF
         var gateway = scope.ServiceProvider.GetRequiredService<IAccountRepository>();
         foreach (var (id, holder) in new[] { ("c", "Carlos Ruiz"), ("a", "Ana Perez"), ("e", "Elena Gomez"), ("b", "Beatriz Lopez"), ("d", "100% Real_Name") })
         {
-            await gateway.SaveAsync(Opened(id, holder), _ct);
+            await gateway.AddAsync(Opened(id, holder), _ct);
         }
 
         var first = await gateway.SearchAsync(new AccountSearchCriteria(), null, 2, _ct);
@@ -165,7 +165,7 @@ public sealed class PostgresIntegrationTests(PostgresFixture postgres) : IClassF
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => uow.ExecuteAsync<bool>(async ct =>
         {
-            await gateway.SaveAsync(Opened("pg-4"), ct);
+            await gateway.AddAsync(Opened("pg-4"), ct);
             await publisher.PublishAsync(new AccountOpened("evt-rollback", "pg-4", TestData.Now), ct);
             throw new InvalidOperationException("boom");
         }, _ct));
@@ -186,7 +186,7 @@ public sealed class PostgresIntegrationTests(PostgresFixture postgres) : IClassF
             var publisher = scope.ServiceProvider.GetRequiredService<IEventPublisher>();
             await uow.ExecuteAsync(async ct =>
             {
-                await gateway.SaveAsync(Opened("pg-5"), ct);
+                await gateway.AddAsync(Opened("pg-5"), ct);
                 await publisher.PublishAsync(new AccountOpened("evt-commit", "pg-5", TimeProvider.System.GetUtcNow()), ct);
                 return true;
             }, _ct);

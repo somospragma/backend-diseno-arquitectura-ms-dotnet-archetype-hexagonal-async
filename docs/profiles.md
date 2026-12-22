@@ -65,7 +65,7 @@ git add '**/packages.lock.json'                          # commitearlos
 ```
 ## Perfil Cosmos: limites conocidos
 - Clave de particion `/id` (cada operacion del agregado es una operacion puntual de una sola particion). Si la mayoria de las lecturas son "mis cuentas", usar `/ownerId` y ajustar `AccountDocument.PartitionKeyPath`; la busqueda por id pasaria a ser entre particiones.
-- Concurrencia optimista doble: la version del agregado debe coincidir y el reemplazo envia `IfMatchEtag` (HTTP 412 = `ConcurrencyException`).
+- Concurrencia optimista doble: la `Revision` esperada debe coincidir con la version del documento y el reemplazo envia `IfMatchEtag` (HTTP 412 = `ConcurrencyException`).
 - Baja logica: el documento queda con `deletedAt` y se filtra en todas las consultas.
 - Paginacion: keyset por `id` (`c.id > @afterId ... ORDER BY c.id`), el mismo cursor opaco que PostgreSQL; no se expone el continuation token de Cosmos.
 - **Brecha MSG-BP-005**: con `Persistence__Provider=Cosmos` el outbox, la idempotencia y la unidad de trabajo siguen en PostgreSQL. La escritura del agregado (Cosmos) y la del evento (PostgreSQL) no son atomicas: si el commit de PostgreSQL falla despues de guardar en Cosmos, el cambio queda sin evento. Para produccion: mover el outbox al mismo contenedor de Cosmos (transactional batch en la misma particion) o publicar desde el change feed.

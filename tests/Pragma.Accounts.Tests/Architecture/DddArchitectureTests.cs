@@ -20,7 +20,7 @@ public sealed class DddArchitectureTests
     private static readonly HashSet<Type> Wrappers =
     [
         typeof(Task<>), typeof(ValueTask<>), typeof(Page<>), typeof(IReadOnlyList<>), typeof(IReadOnlyCollection<>),
-        typeof(IEnumerable<>), typeof(List<>), typeof(Nullable<>),
+        typeof(IEnumerable<>), typeof(List<>), typeof(Nullable<>), typeof(Versioned<>),
     ];
     private static readonly string[] SharedNamespaces = ["SharedKernel", "Exceptions", "Sensitive"];
     private static bool InheritsGeneric(Type type, Type genericDefinition)
@@ -80,7 +80,7 @@ public sealed class DddArchitectureTests
     }
     private static bool IsAllowedInRepository(Type type) =>
         type == typeof(void) || type.IsPrimitive || type == typeof(string) || type == typeof(decimal) || type == typeof(DateTimeOffset)
-        || type == typeof(CancellationToken) || type == typeof(Task) || IsRoot(type)
+        || type == typeof(CancellationToken) || type == typeof(Task) || type == typeof(Revision) || IsRoot(type)
         || typeof(IValueObject).IsAssignableFrom(type) || type.Name.EndsWith("Criteria", StringComparison.Ordinal);
     /// <summary>The context of a domain type: the first namespace segment below Model, Ports or UseCases (null for the shared namespaces).</summary>
     private static string? ContextOf(Type type)
@@ -149,6 +149,34 @@ public sealed class DddArchitectureTests
         }
         Assert.Empty(offending);
     }
+    /// <summary>
+    /// The concurrency version belongs to persistence: it travels next to the aggregate (<see cref="Versioned{T}"/>), never inside it.
+    /// The version of an event contract (SchemaVersion) is a different thing and is allowed.
+    /// </summary>
+    [Fact]
+    public void DomainModel_HoldsNoConcurrencyVersion()
+    {
+        var offending = new List<string>();
+        foreach (var type in ModelTypes())
+        {
+            foreach (var member in type.GetMembers(AnyInstance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+            {
+                var names = member is MethodBase method
+                    ? method.GetParameters().Select(p => p.Name ?? string.Empty).Prepend(member.Name)
+                    : [member.Name];
+                offending.AddRange(names.Where(IsConcurrencyName).Select(name => $"{type.Name}.{member.Name}: {name}"));
+            }
+        }
+
+        Assert.Empty(offending);
+    }
+
+    private static bool IsConcurrencyName(string name) =>
+        !name.Contains("SchemaVersion", StringComparison.OrdinalIgnoreCase)
+        && (name.Contains("Version", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("Revision", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("ETag", StringComparison.Ordinal));
+
     /// <summary>Contexts are the first namespace segment below Model, Ports and UseCases. They may only share the shared kernel.</summary>
     [Fact]
     public void BoundedContexts_DoNotDependOnEachOther()

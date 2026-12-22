@@ -14,7 +14,7 @@ Los terminos de esta tabla se usan tal cual en tipos, namespaces, rutas, eventos
 | Caller (llamador) | Identidad autenticada que hace la peticion: `Id` (oid) y `IsAdmin` (rol `Accounts.Admin`). | `Caller` |
 | Administrator (administrador) | Llamador con el App Role `Accounts.Admin`. Puede leer cualquier cuenta y es el unico que puede eliminar. | `Roles.Admin`, politica `AccountsAdmin` |
 | Soft delete (baja logica) | Eliminar marca `DeletedAt`; la fila se conserva y deja de ser visible en toda consulta. | `Account.DeletedAt`, filtro global de EF |
-| Version / ETag | Token de concurrencia optimista. Se expone como `ETag` y se exige como `If-Match` en PUT y PATCH. | `Account.Version`, `ETags` |
+| Revision / ETag | Token opaco de concurrencia optimista que acompaña a la cuenta sin ser parte de ella. Se expone como `ETag` y se exige como `If-Match` en PUT y PATCH. | `Revision`, `Versioned<Account>`, `ETags` |
 | Cursor | Marca opaca de paginacion por keyset: el ultimo `id` de la pagina anterior en base64url. | `Cursor`, `PageResponse.NextCursor` |
 | Domain event (evento de dominio) | Hecho ocurrido sobre una cuenta: `ACCOUNT_CREATED`, `ACCOUNT_UPDATED`, `ACCOUNT_DELETED`. Contrato versionado (`schemaVersion`). | `AccountOpened`, `AccountUpdated`, `AccountDeleted`, `docs/schemas` |
 | Outbox | Tabla `outbox_messages` donde se guarda el evento en la misma transaccion que la cuenta. | `OutboxEventPublisher` |

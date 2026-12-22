@@ -96,7 +96,7 @@ internal sealed partial class IdempotencyFilter : IEndpointFilter
         }
 
         // A creation always yields version 1.
-        http.Response.Headers.ETag = ETags.Format(1);
+        http.Response.Headers.ETag = ETags.Format(new Revision("1"));
         return Results.Content(existing.ResponseBody ?? string.Empty, "application/json", Encoding.UTF8, existing.StatusCode);
     }
 
