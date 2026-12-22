@@ -140,17 +140,43 @@ public sealed class AccountEventMessageProcessorTests
         Assert.Equal(["deadletter"], _settlement.Calls);
     }
     [Fact]
-    public async Task TransientFailure_AbandonsTheMessage_AndReleasesTheReservation()
+    public async Task TransientFailure_LeavesTheMessageUnsettled_AndReleasesTheReservation()
     {
         _projection.FailWith = new TechnicalException(ErrorCatalog.DatabaseUnavailable);
         var processor = Processor();
         await processor.ProcessAsync(Message(), _settlement, _ct);
-        Assert.Equal(["abandon"], _settlement.Calls);
+        Assert.Empty(_settlement.Calls);
         Assert.False(_processed.Contains("evt-1"));
         _projection.FailWith = null;
         await processor.ProcessAsync(Message(deliveryCount: 2), _settlement, _ct);
-        Assert.Equal(["abandon", "complete"], _settlement.Calls);
+        Assert.Equal(["complete"], _settlement.Calls);
         Assert.Single(_projection.Projected);
+    }
+    [Fact]
+    public async Task ADependencyOutageOfAFewSeconds_DoesNotSendTheMessageToTheDeadLetterQueue()
+    {
+        // The broker: an abandoned message comes back at once, an unsettled one when its lock expires.
+        var lockDuration = TimeSpan.FromMinutes(1);
+        var outage = TimeSpan.FromSeconds(10);
+        var elapsed = TimeSpan.Zero;
+        var processor = Processor(maxDeliveryCount: 5);
+        for (var delivery = 1; delivery <= 5 && !_settlement.Calls.Contains("complete") && !_settlement.Calls.Contains("deadletter"); delivery++)
+        {
+            _projection.FailWith = elapsed < outage ? new TechnicalException(ErrorCatalog.DatabaseUnavailable) : null;
+            var settled = _settlement.Calls.Count;
+            await processor.ProcessAsync(Message(deliveryCount: delivery), _settlement, _ct);
+            elapsed += _settlement.Calls.Count == settled ? lockDuration : TimeSpan.Zero;
+        }
+        Assert.Equal(["complete"], _settlement.Calls);
+        Assert.Single(_projection.Projected);
+    }
+    [Fact]
+    public async Task AConcurrencyConflict_IsAbandonedToBeRetriedAtOnce_NotDeadLettered()
+    {
+        _projection.FailWith = new ConcurrencyException();
+        await Processor().ProcessAsync(Message(), _settlement, _ct);
+        Assert.Equal(["abandon"], _settlement.Calls);
+        Assert.False(_processed.Contains("evt-1"));
     }
     [Fact]
     public async Task TransientFailure_OnTheLastDelivery_IsDeadLettered()
@@ -165,7 +191,7 @@ public sealed class AccountEventMessageProcessorTests
     {
         _settlement.FailOnComplete = new InvalidOperationException("lock lost");
         await Processor().ProcessAsync(Message(), _settlement, _ct);
-        Assert.Equal(["complete", "abandon"], _settlement.Calls);
+        Assert.Equal(["complete"], _settlement.Calls);
         _settlement.FailOnDeadLetter = new InvalidOperationException("link closed");
         await Processor().ProcessAsync(Message("not json", id: "other"), _settlement, _ct);
         Assert.Equal("deadletter", _settlement.Calls[^1]);
@@ -270,6 +296,13 @@ public sealed class ConsumerOptionsAndRegistrationTests
     [InlineData(4, 0)]
     public void Limits_AreValidated(int concurrent, int deliveries) =>
         Assert.False(IsValid(new ConsumerOptions { MaxConcurrentCalls = concurrent, MaxDeliveryCount = deliveries }));
+    [Fact]
+    public void Defaults_LetARedeliveryArriveAfterTheReservationExpired()
+    {
+        var defaults = new ConsumerOptions();
+        var serviceBusDefaultLock = TimeSpan.FromMinutes(1);
+        Assert.True(defaults.ReservationLease < serviceBusDefaultLock * (defaults.MaxDeliveryCount - 1));
+    }
     [Fact]
     public void TheReservationLease_MustBePositive() =>
         Assert.False(IsValid(new ConsumerOptions { ReservationLease = TimeSpan.Zero }));

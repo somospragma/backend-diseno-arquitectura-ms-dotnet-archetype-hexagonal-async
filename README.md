@@ -54,7 +54,7 @@ Cada perfil es un modulo aislado que el dominio nunca referencia y que se puede 
 |---|---|---|---|
 | BIAN v14 | Entry point `/bian/v14/CurrentAccount/...` (Initiate, Update, Control, Retrieve), contratos oficiales fijados por commit y sha256, test de contrato | Presente en el proyecto (se mapea al arrancar) | `docs/bian.md` |
 | ISO 20022 | Adaptador camt.053 (saldo como estado de cuenta): camt.053.001.13 por defecto y camt.053.001.08 para clientes CBPR+ (`Iso20022__Camt053Version`), round trip por propiedades y validacion contra los XSD oficiales versionados con checksum | `services.AddIso20022BalanceStatements(configuration)` | `docs/profiles.md`, `contracts/iso20022/README.md` |
-| Consumer | Worker de Azure Service Bus con deduplicacion (reserva, proyeccion y registro), reintentos con abandono y dead-letter explicito | `Consumer__Enabled=true` | `docs/profiles.md` |
+| Consumer | Worker de Azure Service Bus con deduplicacion (reserva, proyeccion y registro), reintentos al vencer el lock y dead-letter explicito | `Consumer__Enabled=true` | `docs/profiles.md` |
 | Cosmos | Repositorio de cuentas en Azure Cosmos DB con `_etag` y borrado logico | `Persistence__Provider=Cosmos` | `docs/profiles.md` |
 Para **quitar** un perfil se borran los archivos de su lista, las lineas marcadas `// profile:<nombre>` y su referencia en los `csproj` y en `Pragma.Accounts.slnx`. Para **generar** un proyecto solo con los perfiles necesarios se usa la plantilla (`dotnet new install ./` y `dotnet new pragma-dotnet-async -n Pragma.Orders --bian true --consumer true`).
 
@@ -86,8 +86,8 @@ Para **quitar** un perfil se borran los archivos de su lista, las lineas marcada
 | `Consumer__FullyQualifiedNamespace` | (vacio) | Host del namespace de Service Bus del consumidor (identidad administrada). Definir este o `Consumer__ConnectionString`. |
 | `Consumer__ConnectionString` | (vacio) | Cadena de conexion del consumidor, solo para el emulador local. Nunca se versiona. |
 | `Consumer__MaxConcurrentCalls` | 4 | Mensajes procesados en paralelo. |
-| `Consumer__MaxDeliveryCount` | 5 | Entregas tras las cuales un mensaje que falla pasa a dead-letter de forma explicita. |
-| `Consumer__ReservationLease` | 00:02:00 | Tiempo que un mensaje queda reservado por la instancia que lo procesa; si esta cae, una reentrega posterior lo retoma. Mayor que la proyeccion mas lenta y menor que duracion del lock x maximo de entregas de la entidad. |
+| `Consumer__MaxDeliveryCount` | 5 | Entregas tras las cuales un mensaje que falla pasa a dead-letter de forma explicita. Cada reintento llega al vencer el lock. |
+| `Consumer__ReservationLease` | 00:02:00 | Tiempo que un mensaje queda reservado por la instancia que lo procesa; si esta cae, una reentrega posterior lo retoma. Mayor que la proyeccion mas lenta y menor que duracion del lock x (`Consumer__MaxDeliveryCount` - 1). |
 | `ConnectionStrings__Redis` | (obligatoria) | Cadena de Azure Cache for Redis. Secreto Key Vault `ConnectionStrings--Redis`. |
 | `Cache__Ttl` | 00:05:00 | Vida de cada entrada de cache. |
 | `Cache__ConnectTimeoutMs` | 3000 | Timeout de conexion a Redis (ms). |

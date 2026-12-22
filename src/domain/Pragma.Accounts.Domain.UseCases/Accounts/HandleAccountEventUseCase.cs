@@ -9,7 +9,8 @@ namespace Pragma.Accounts.Domain.UseCases.Accounts;
 /// Reacts to an account event received from the broker (profile consumer): validates it, ignores redeliveries
 /// (de-duplication by message id: reserve, project, record as processed) and projects it to the read model.
 /// An invalid event raises a
-/// <see cref="BusinessException"/> (the consumer dead-letters it); any other failure is transient (the consumer retries).
+/// <see cref="BusinessException"/> (the consumer dead-letters it, except a <see cref="ConcurrencyException"/>, which it
+/// retries); any other failure is transient (the consumer retries).
 /// </summary>
 public sealed class HandleAccountEventUseCase(IProcessedMessageStore processed, IAccountProjectionStore projection)
 {

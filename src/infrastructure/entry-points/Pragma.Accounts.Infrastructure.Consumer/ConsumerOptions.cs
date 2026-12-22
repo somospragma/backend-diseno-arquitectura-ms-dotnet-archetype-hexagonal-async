@@ -23,13 +23,18 @@ public sealed class ConsumerOptions : IValidatableObject
     [Range(1, 100)]
     public int MaxConcurrentCalls { get; set; } = 4;
 
-    /// <summary>Deliveries after which a failing message is dead-lettered explicitly.</summary>
+    /// <summary>
+    /// Deliveries after which a failing message is dead-lettered explicitly. A failed delivery returns when its lock
+    /// expires, so the outage a message survives is about lock duration x (MaxDeliveryCount - 1). The max delivery
+    /// count of the entity must not be lower.
+    /// </summary>
     [Range(1, 100)]
     public int MaxDeliveryCount { get; set; } = 5;
 
     /// <summary>
     /// How long a message stays reserved by the instance processing it; after it, a redelivery takes it over.
-    /// Longer than the slowest projection, and shorter than lock duration x max delivery count of the entity.
+    /// Longer than the slowest projection, and shorter than lock duration x (MaxDeliveryCount - 1), so a redelivery
+    /// still arrives after the reservation of an instance that died has expired.
     /// </summary>
     [Range(typeof(TimeSpan), "00:00:01", "01:00:00")]
     public TimeSpan ReservationLease { get; set; } = TimeSpan.FromMinutes(2);

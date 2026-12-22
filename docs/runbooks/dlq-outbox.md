@@ -28,7 +28,7 @@ WHERE status = 'DEAD' AND id IN ('<event-id-1>', '<event-id-2>');
 
 ## B. Mensajes en la DLQ de Service Bus (el consumidor no pudo procesar)
 
-1. Inspeccionar los mensajes con Service Bus Explorer (Azure Portal) o `az servicebus`. `DeadLetterReason` y `DeadLetterErrorDescription` indican la causa.
+1. Inspeccionar los mensajes con Service Bus Explorer (Azure Portal) o `az servicebus`. `DeadLetterReason` y `DeadLetterErrorDescription` indican la causa. `MaxDeliveryCountExceeded` en el consumidor de este servicio suele ser una dependencia caida mas tiempo del que cubren los reintentos (`docs/profiles.md`): al recuperarla basta con reenviar.
 2. Si el defecto esta en el consumidor, corregirlo y reenviar los mensajes desde la DLQ a la cola principal.
 3. Si el mensaje es invalido para siempre (esquema desconocido), documentarlo en el incidente y descartarlo.
 4. Comprobar que `schemaVersion` del mensaje es una version soportada por el consumidor (`docs/asyncapi.yaml`).

@@ -23,6 +23,18 @@ Las lineas de composicion de cada perfil estan marcadas con el comentario `// pr
 - Proyecto `src/infrastructure/entry-points/Pragma.Accounts.Infrastructure.Consumer/` (`ConsumerOptions.cs`, `AccountEventMessageProcessor.cs`, `ServiceBusConsumerService.cs`, `LogOnlyAccountProjectionStore.cs`, `ConsumerServiceCollectionExtensions.cs`).
 - Dominio: `HandleAccountEventUseCase`, los puertos `IProcessedMessageStore` e `IAccountProjectionStore` y `IncomingAccountEvent`. La implementacion de `IProcessedMessageStore` es `EfProcessedMessageStore` en el adaptador de persistencia: reutiliza la tabla `idempotency_keys` (propietario fijo `consumer`, clave = `MessageId`), sin cambio de esquema.
 - Orden de la deduplicacion: reservar, proyectar, registrar como procesado y completar. Nunca se marca antes de procesar: una caida entre ambos pasos haria que la reentrega se tratara como duplicado y el evento se perderia. La reserva (fila sin `status_code`) vence tras `Consumer:ReservationLease`; mientras tanto una reentrega no se completa ni se abandona, vuelve al vencer el lock. La proyeccion debe tolerar repetirse (caida despues de proyectar y antes de registrar).
+- Liquidacion: abandonar reentrega de inmediato; no liquidar reentrega al vencer el lock.
+
+| Caso | Liquidacion |
+|---|---|
+| Procesado o ya procesado | Completar |
+| Reservado por otra entrega | Ninguna |
+| Mensaje ilegible, no soportado o rechazado por una regla | Dead-letter `InvalidMessage` |
+| Conflicto de concurrencia o apagado | Abandonar |
+| Fallo de una dependencia | Ninguna (se libera la reserva) |
+| Fallo en la entrega `Consumer:MaxDeliveryCount` | Dead-letter `MaxDeliveryCountExceeded` |
+
+- Plazos: un mensaje aguanta una caida de aproximadamente duracion del lock x (`MaxDeliveryCount` - 1); con el lock por defecto de Service Bus (1 minuto) y 5 entregas son unos 4 minutos. `ReservationLease` (2 minutos) debe ser menor que ese plazo, para que tras la caida de una instancia todavia llegue una entrega que retome la reserva. El maximo de entregas de la entidad no debe ser menor que `MaxDeliveryCount`. Si se cambia la duracion del lock, revisar los tres valores juntos.
 - Tests `tests/Pragma.Accounts.Tests/Profiles/Consumer/`.
 - Configuracion `Consumer__*` (`appsettings.json`, `.env.example`, README).
 - Composicion: `services.AddAccountEventConsumer(configuration)` en `ServiceRegistration.cs`, referencia en el `.csproj` de la aplicacion, csproj de tests y `.slnx`. El meter `Pragma.Accounts.Consumer` se registra siempre en la observabilidad (es solo un nombre).
