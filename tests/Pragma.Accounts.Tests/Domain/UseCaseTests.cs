@@ -33,8 +33,13 @@ public sealed class UseCaseTests
     private readonly FakeTimeProvider _clock = new(TestData.Now);
     private readonly CancellationToken _ct = TestContext.Current.CancellationToken;
 
-    public UseCaseTests() =>
-        _accounts.SaveAsync(Arg.Any<Account>(), Arg.Any<CancellationToken>()).Returns(call => call.Arg<Account>());
+    public UseCaseTests()
+    {
+        _accounts.AddAsync(Arg.Any<Account>(), Arg.Any<CancellationToken>())
+            .Returns(call => new Versioned<Account>(call.Arg<Account>(), TestData.Rev(1)));
+        _accounts.UpdateAsync(Arg.Any<Account>(), Arg.Any<Revision>(), Arg.Any<CancellationToken>())
+            .Returns(call => new Versioned<Account>(call.Arg<Account>(), TestData.Rev(2)));
+    }
 
     private CreateAccountUseCase Create() => new(_accounts, _events, _unitOfWork, _clock);
 
@@ -51,13 +56,13 @@ public sealed class UseCaseTests
     {
         var created = await Create().ExecuteAsync(TestData.NewAccount(), TestData.Owner, _ct);
 
-        Assert.Equal(7, Guid.Parse(created.Id.Value).Version);
-        Assert.Equal(TestData.OwnerId, created.OwnerId);
-        Assert.Equal(AccountStatus.Active, created.Status);
-        Assert.Equal(TestData.Now, created.CreatedAt);
+        Assert.Equal(7, Guid.Parse(created.Value.Id.Value).Version);
+        Assert.Equal(TestData.OwnerId, created.Value.OwnerId);
+        Assert.Equal(AccountStatus.Active, created.Value.Status);
+        Assert.Equal(TestData.Now, created.Value.CreatedAt);
         Assert.Equal(1, _unitOfWork.Executions);
         await _events.Received(1).PublishAsync(
-            Arg.Is<IDomainEvent>(e => e.AggregateId == created.Id.Value && e.Type == AccountEventTypes.Created
+            Arg.Is<IDomainEvent>(e => e.AggregateId == created.Value.Id.Value && e.Type == AccountEventTypes.Created
                 && e.OccurredAt == TestData.Now && e.SchemaVersion == DomainEvent.CurrentSchemaVersion && Guid.Parse(e.EventId).Version == 7),
             _ct);
     }
@@ -66,16 +71,16 @@ public sealed class UseCaseTests
     public async Task Create_PublishesTheEventsOfTheAggregate_AndClearsThemAfterTheUnitOfWork()
     {
         var created = await Create().ExecuteAsync(TestData.NewAccount(), TestData.Owner, _ct);
-        Assert.Empty(created.DomainEvents);
+        Assert.Empty(created.Value.DomainEvents);
         await _events.Received(1).PublishAsync(Arg.Any<IDomainEvent>(), _ct);
     }
     [Fact]
     public async Task Update_ReplaysTheEventsWhenTheUnitOfWorkRetriesTheAction()
     {
-        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Account());
+        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Stored());
         var retrying = new RetryingUnitOfWork();
         var useCase = new UpdateAccountUseCase(_accounts, _cache, _events, retrying, _clock);
-        await useCase.ExecuteAsync("acc-1", Changes(), 1, TestData.Owner, _ct);
+        await useCase.ExecuteAsync("acc-1", Changes(), TestData.Rev(1), TestData.Owner, _ct);
         Assert.Equal(2, retrying.Runs);
         await _events.Received(2).PublishAsync(Arg.Is<IDomainEvent>(e => e.Type == AccountEventTypes.Updated), _ct);
     }
@@ -85,7 +90,8 @@ public sealed class UseCaseTests
         await Assert.ThrowsAsync<BusinessException>(() =>
             Create().ExecuteAsync(new NewAccount("", "x@example.com", "SAVINGS", 1m), TestData.Owner, _ct));
 
-        await _accounts.DidNotReceive().SaveAsync(Arg.Any<Account>(), Arg.Any<CancellationToken>());
+        await _accounts.DidNotReceive().AddAsync(Arg.Any<Account>(), Arg.Any<CancellationToken>());
+        await _accounts.DidNotReceive().UpdateAsync(Arg.Any<Account>(), Arg.Any<Revision>(), Arg.Any<CancellationToken>());
         Assert.Equal(0, _unitOfWork.Executions);
     }
 
@@ -103,8 +109,8 @@ public sealed class UseCaseTests
     {
         await Assert.ThrowsAsync<ArgumentNullException>(() => Create().ExecuteAsync(null!, TestData.Owner, _ct));
         await Assert.ThrowsAsync<ArgumentNullException>(() => Create().ExecuteAsync(TestData.NewAccount(), null!, _ct));
-        await Assert.ThrowsAsync<ArgumentNullException>(() => Update().ExecuteAsync("a", null!, 1, TestData.Owner, _ct));
-        await Assert.ThrowsAsync<ArgumentNullException>(() => Patch().ExecuteAsync("a", null!, 1, TestData.Owner, _ct));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Update().ExecuteAsync("a", null!, TestData.Rev(1), TestData.Owner, _ct));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Patch().ExecuteAsync("a", null!, TestData.Rev(1), TestData.Owner, _ct));
         await Assert.ThrowsAsync<ArgumentNullException>(() => new SearchAccountsUseCase(_accounts).ExecuteAsync(null!, TestData.Owner, null, 10, _ct));
         await Assert.ThrowsAsync<ArgumentNullException>(() => Delete().ExecuteAsync("a", null, null!, _ct));
         await _accounts.DidNotReceive().FindByIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
@@ -113,18 +119,18 @@ public sealed class UseCaseTests
     [Fact]
     public async Task Get_CacheHit_DoesNotQueryGateway()
     {
-        _cache.GetAsync("acc-1", _ct).Returns(TestData.Account());
+        _cache.GetAsync("acc-1", _ct).Returns(TestData.Stored());
 
         var account = await new GetAccountUseCase(_accounts, _cache).ExecuteAsync("acc-1", TestData.Owner, _ct);
 
-        Assert.Equal("acc-1", account.Id.Value);
+        Assert.Equal("acc-1", account.Value.Id.Value);
         await _accounts.DidNotReceive().FindByIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Get_CacheMiss_LoadsAndCaches()
     {
-        var stored = TestData.Account();
+        var stored = TestData.Stored();
         _accounts.FindByIdAsync("acc-1", _ct).Returns(stored);
 
         var account = await new GetAccountUseCase(_accounts, _cache).ExecuteAsync("acc-1", TestData.Owner, _ct);
@@ -141,7 +147,7 @@ public sealed class UseCaseTests
     [Fact]
     public async Task Get_AnotherOwnersAccount_IsForbidden_EvenWhenCached()
     {
-        _cache.GetAsync("acc-1", _ct).Returns(TestData.Account());
+        _cache.GetAsync("acc-1", _ct).Returns(TestData.Stored());
 
         await Assert.ThrowsAsync<ForbiddenException>(() =>
             new GetAccountUseCase(_accounts, _cache).ExecuteAsync("acc-1", TestData.Other, _ct));
@@ -150,11 +156,11 @@ public sealed class UseCaseTests
     [Fact]
     public async Task Get_AdminCanReadAnyAccount()
     {
-        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Account());
+        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Stored());
 
         var account = await new GetAccountUseCase(_accounts, _cache).ExecuteAsync("acc-1", TestData.Admin, _ct);
 
-        Assert.Equal("acc-1", account.Id.Value);
+        Assert.Equal("acc-1", account.Value.Id.Value);
     }
 
     [Theory]
@@ -188,78 +194,81 @@ public sealed class UseCaseTests
     [Fact]
     public async Task Update_AppliesChanges_EvictsCacheAndRecordsEvent()
     {
-        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Account());
+        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Stored());
 
-        var updated = await Update().ExecuteAsync("acc-1", Changes(), 1, TestData.Owner, _ct);
+        var updated = await Update().ExecuteAsync("acc-1", Changes(), TestData.Rev(1), TestData.Owner, _ct);
 
-        Assert.Equal("acc-1", updated.Id.Value);
-        Assert.Equal(TestData.Now, updated.CreatedAt);
-        Assert.Equal("Nuevo", updated.HolderName);
+        Assert.Equal("acc-1", updated.Value.Id.Value);
+        Assert.Equal(TestData.Now, updated.Value.CreatedAt);
+        Assert.Equal("Nuevo", updated.Value.HolderName);
         await _cache.Received(1).EvictAsync("acc-1", _ct);
         await _events.Received(1).PublishAsync(Arg.Is<IDomainEvent>(e => e.Type == AccountEventTypes.Updated && e.AggregateId == "acc-1"), _ct);
     }
 
     [Fact]
     public async Task Update_NotFound_Throws() =>
-        await Assert.ThrowsAsync<AccountNotFoundException>(() => Update().ExecuteAsync("missing", Changes(), 1, TestData.Owner, _ct));
+        await Assert.ThrowsAsync<AccountNotFoundException>(() => Update().ExecuteAsync("missing", Changes(), TestData.Rev(1), TestData.Owner, _ct));
 
     [Fact]
     public async Task Update_StaleVersion_ThrowsPreconditionFailed_AndSavesNothing()
     {
-        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Account(version: 5));
+        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Stored(version: 5));
 
-        var ex = await Assert.ThrowsAsync<ConcurrencyException>(() => Update().ExecuteAsync("acc-1", Changes(), 4, TestData.Owner, _ct));
+        var ex = await Assert.ThrowsAsync<ConcurrencyException>(() => Update().ExecuteAsync("acc-1", Changes(), TestData.Rev(4), TestData.Owner, _ct));
 
         Assert.Equal(ErrorCatalog.PreconditionFailed, ex.Error);
-        await _accounts.DidNotReceive().SaveAsync(Arg.Any<Account>(), Arg.Any<CancellationToken>());
+        await _accounts.DidNotReceive().AddAsync(Arg.Any<Account>(), Arg.Any<CancellationToken>());
+        await _accounts.DidNotReceive().UpdateAsync(Arg.Any<Account>(), Arg.Any<Revision>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Update_AnotherOwner_IsForbidden()
     {
-        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Account());
+        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Stored());
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => Update().ExecuteAsync("acc-1", Changes(), 1, TestData.Other, _ct));
-        await _accounts.DidNotReceive().SaveAsync(Arg.Any<Account>(), Arg.Any<CancellationToken>());
+        await Assert.ThrowsAsync<ForbiddenException>(() => Update().ExecuteAsync("acc-1", Changes(), TestData.Rev(1), TestData.Other, _ct));
+        await _accounts.DidNotReceive().AddAsync(Arg.Any<Account>(), Arg.Any<CancellationToken>());
+        await _accounts.DidNotReceive().UpdateAsync(Arg.Any<Account>(), Arg.Any<Revision>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Update_InvalidStatus_ThrowsInvalidState()
     {
-        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Account());
+        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Stored());
 
         var ex = await Assert.ThrowsAsync<BusinessException>(() =>
-            Update().ExecuteAsync("acc-1", Changes() with { Status = "CLOSED" }, 1, TestData.Owner, _ct));
+            Update().ExecuteAsync("acc-1", Changes() with { Status = "CLOSED" }, TestData.Rev(1), TestData.Owner, _ct));
 
         Assert.Equal(ErrorCatalog.AccountInvalidState, ex.Error);
         Assert.Equal("Status 'CLOSED' is not valid", ex.Message);
-        await _accounts.DidNotReceive().SaveAsync(Arg.Any<Account>(), Arg.Any<CancellationToken>());
+        await _accounts.DidNotReceive().AddAsync(Arg.Any<Account>(), Arg.Any<CancellationToken>());
+        await _accounts.DidNotReceive().UpdateAsync(Arg.Any<Account>(), Arg.Any<Revision>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Patch_AppliesOnlyPresentFields()
     {
-        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Account());
+        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Stored());
 
-        var patched = await Patch().ExecuteAsync("acc-1", new AccountPatch(Balance: 250m), 1, TestData.Owner, _ct);
+        var patched = await Patch().ExecuteAsync("acc-1", new AccountPatch(Balance: 250m), TestData.Rev(1), TestData.Owner, _ct);
 
-        Assert.Equal(250m, patched.Balance.Amount);
-        Assert.Equal("Ana Perez", patched.HolderName);
+        Assert.Equal(250m, patched.Value.Balance.Amount);
+        Assert.Equal("Ana Perez", patched.Value.HolderName);
         await _cache.Received(1).EvictAsync("acc-1", _ct);
     }
 
     [Fact]
     public async Task Patch_NotFound_Throws() =>
-        await Assert.ThrowsAsync<AccountNotFoundException>(() => Patch().ExecuteAsync("missing", new AccountPatch(), 1, TestData.Owner, _ct));
+        await Assert.ThrowsAsync<AccountNotFoundException>(() => Patch().ExecuteAsync("missing", new AccountPatch(), TestData.Rev(1), TestData.Owner, _ct));
 
     [Fact]
     public async Task Delete_AdminSoftDeletes_EvictsAndRecordsEvent()
     {
-        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Account());
+        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Stored());
 
-        await Delete().ExecuteAsync("acc-1", 1, TestData.Admin, _ct);
+        await Delete().ExecuteAsync("acc-1", TestData.Rev(1), TestData.Admin, _ct);
 
-        await _accounts.Received(1).SaveAsync(Arg.Is<Account>(a => a.DeletedAt == TestData.Now), _ct);
+        await _accounts.Received(1).UpdateAsync(Arg.Is<Account>(a => a.DeletedAt == TestData.Now), TestData.Rev(1), _ct);
         await _cache.Received(1).EvictAsync("acc-1", _ct);
         await _events.Received(1).PublishAsync(Arg.Is<IDomainEvent>(e => e.Type == AccountEventTypes.Deleted && e.AggregateId == "acc-1"), _ct);
     }
@@ -277,15 +286,16 @@ public sealed class UseCaseTests
     {
         await Assert.ThrowsAsync<AccountNotFoundException>(() => Delete().ExecuteAsync("missing", null, TestData.Admin, _ct));
 
-        await _accounts.DidNotReceive().SaveAsync(Arg.Any<Account>(), Arg.Any<CancellationToken>());
+        await _accounts.DidNotReceive().AddAsync(Arg.Any<Account>(), Arg.Any<CancellationToken>());
+        await _accounts.DidNotReceive().UpdateAsync(Arg.Any<Account>(), Arg.Any<Revision>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Delete_StaleVersion_ThrowsPreconditionFailed()
     {
-        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Account(version: 2));
+        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Stored(version: 2));
 
-        await Assert.ThrowsAsync<ConcurrencyException>(() => Delete().ExecuteAsync("acc-1", 1, TestData.Admin, _ct));
+        await Assert.ThrowsAsync<ConcurrencyException>(() => Delete().ExecuteAsync("acc-1", TestData.Rev(1), TestData.Admin, _ct));
     }
 
     [Fact]
@@ -305,7 +315,7 @@ public sealed class UseCaseTests
     [Fact]
     public async Task CreditScore_ExistingOwnAccount_ReturnsProviderScore()
     {
-        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Account());
+        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Stored());
         _scores.GetAsync("acc-1", _ct).Returns(new CreditScore("acc-1", 720, "A"));
 
         var score = await new GetCreditScoreUseCase(_accounts, _scores).ExecuteAsync("acc-1", TestData.Owner, _ct);
@@ -324,7 +334,7 @@ public sealed class UseCaseTests
     [Fact]
     public async Task CreditScore_AnotherOwnersAccount_IsForbidden()
     {
-        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Account());
+        _accounts.FindByIdAsync("acc-1", _ct).Returns(TestData.Stored());
 
         await Assert.ThrowsAsync<ForbiddenException>(() =>
             new GetCreditScoreUseCase(_accounts, _scores).ExecuteAsync("acc-1", TestData.Other, _ct));

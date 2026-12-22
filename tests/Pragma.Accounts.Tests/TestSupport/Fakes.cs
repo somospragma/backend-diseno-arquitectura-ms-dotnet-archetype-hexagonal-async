@@ -10,43 +10,45 @@ namespace Pragma.Accounts.Tests.TestSupport;
 /// <summary>In-memory IAccountRepository with the same semantics as the EF adapter (soft delete, versions, keyset pages).</summary>
 public sealed class InMemoryAccountRepository : IAccountRepository
 {
-    private readonly ConcurrentDictionary<string, Account> _store = new();
+    private readonly ConcurrentDictionary<string, (Account Account, long Version)> _store = new();
 
     public int SaveCount { get; private set; }
 
-    public Task<Account> SaveAsync(Account account, CancellationToken cancellationToken)
+    public Task<Versioned<Account>> AddAsync(Account account, CancellationToken cancellationToken)
     {
-        var id = account.Id.Value;
-        if (_store.TryGetValue(id, out var existing) && existing.Version != account.Version)
+        if (!_store.TryAdd(account.Id.Value, (Snapshot(account), 1)))
         {
             throw new ConcurrencyException();
         }
 
-        var saved = Account.Restore(
-            id,
-            account.HolderName,
-            account.Email.Value,
-            account.AccountType,
-            account.Balance.Amount,
-            account.Status.ToCode(),
-            account.CreatedAt,
-            account.OwnerId,
-            account.DeletedAt,
-            account.Version + 1);
-        _store[id] = saved;
         SaveCount++;
-        return Task.FromResult(saved);
+        return Task.FromResult(new Versioned<Account>(Snapshot(account), TestData.Rev(1)));
     }
 
-    public Task<Account?> FindByIdAsync(string id, CancellationToken cancellationToken) =>
-        Task.FromResult(_store.TryGetValue(id, out var account) && account.DeletedAt is null ? account : null);
+    public Task<Versioned<Account>> UpdateAsync(Account account, Revision expected, CancellationToken cancellationToken)
+    {
+        var id = account.Id.Value;
+        if (!_store.TryGetValue(id, out var existing) || TestData.Rev(existing.Version) != expected
+            || !_store.TryUpdate(id, (Snapshot(account), existing.Version + 1), existing))
+        {
+            throw new ConcurrencyException();
+        }
+
+        SaveCount++;
+        return Task.FromResult(new Versioned<Account>(Snapshot(account), TestData.Rev(existing.Version + 1)));
+    }
+
+    public Task<Versioned<Account>?> FindByIdAsync(string id, CancellationToken cancellationToken) =>
+        Task.FromResult(_store.TryGetValue(id, out var stored) && stored.Account.DeletedAt is null
+            ? new Versioned<Account>(Snapshot(stored.Account), TestData.Rev(stored.Version))
+            : null);
 
     public Task<bool> ExistsByIdAsync(string id, CancellationToken cancellationToken) =>
-        Task.FromResult(_store.TryGetValue(id, out var account) && account.DeletedAt is null);
+        Task.FromResult(_store.TryGetValue(id, out var stored) && stored.Account.DeletedAt is null);
 
     public Task<Page<Account>> SearchAsync(AccountSearchCriteria criteria, string? afterId, int limit, CancellationToken cancellationToken)
     {
-        var query = _store.Values.Where(a => a.DeletedAt is null)
+        var query = _store.Values.Select(v => v.Account).Where(a => a.DeletedAt is null)
             .Where(a => criteria.OwnerId is null || a.OwnerId == criteria.OwnerId)
             .Where(a => criteria.Status is null || a.Status.ToCode() == criteria.Status)
             .Where(a => criteria.AccountType is null || a.AccountType == criteria.AccountType)
@@ -58,13 +60,24 @@ public sealed class InMemoryAccountRepository : IAccountRepository
         var items = query.Take(limit).ToList();
         return Task.FromResult(new Page<Account>(items, query.Count > limit ? items[^1].Id.Value : null));
     }
+
+    private static Account Snapshot(Account account) => Account.Restore(
+        account.Id.Value,
+        account.HolderName,
+        account.Email.Value,
+        account.AccountType,
+        account.Balance.Amount,
+        account.Status.ToCode(),
+        account.CreatedAt,
+        account.OwnerId,
+        account.DeletedAt);
 }
 
 public sealed class NoCache : ICacheGateway
 {
-    public Task<Account?> GetAsync(string id, CancellationToken cancellationToken) => Task.FromResult<Account?>(null);
+    public Task<Versioned<Account>?> GetAsync(string id, CancellationToken cancellationToken) => Task.FromResult<Versioned<Account>?>(null);
 
-    public Task SetAsync(Account account, CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task SetAsync(Versioned<Account> account, CancellationToken cancellationToken) => Task.CompletedTask;
 
     public Task EvictAsync(string id, CancellationToken cancellationToken) => Task.CompletedTask;
 }

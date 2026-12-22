@@ -18,7 +18,6 @@ public sealed class AccountTests
         Assert.Equal(AccountStatus.Active, account.Status);
         Assert.Equal(TestData.OwnerId, account.OwnerId);
         Assert.Equal(TestData.Now, account.CreatedAt);
-        Assert.Equal(0, account.Version);
         Assert.Null(account.DeletedAt);
     }
 
@@ -44,7 +43,7 @@ public sealed class AccountTests
     public void Restore_WithUnknownStatus_IsRejected()
     {
         var ex = Assert.Throws<BusinessException>(() =>
-            Account.Restore("a", "Ana", "ana@example.com", "SAVINGS", 1m, "CLOSED", TestData.Now, "owner", null, 1));
+            Account.Restore("a", "Ana", "ana@example.com", "SAVINGS", 1m, "CLOSED", TestData.Now, "owner", null));
 
         Assert.Equal(ErrorCatalog.AccountInvalidState, ex.Error);
     }
@@ -140,16 +139,6 @@ public sealed class AccountTests
     }
 
     [Fact]
-    public void EnsureVersion_RejectsStaleVersion()
-    {
-        var account = TestData.Account(version: 3);
-
-        account.EnsureVersion(3);
-        var ex = Assert.Throws<ConcurrencyException>(() => account.EnsureVersion(2));
-        Assert.Equal(ErrorCatalog.PreconditionFailed, ex.Error);
-    }
-
-    [Fact]
     public void Open_RecordsAnAccountOpenedEvent()
     {
         var account = Account.Open(AccountId.Of("acc-9"), TestData.NewAccount(), TestData.OwnerId, TestData.Now);
@@ -202,7 +191,7 @@ public sealed class AccountTests
     public void Account_IsAnAggregateRoot_ComparedByIdentity()
     {
         Assert.IsAssignableFrom<AggregateRoot<AccountId>>(TestData.Account());
-        Assert.Equal(TestData.Account(version: 1), TestData.Account(version: 9, holder: "Other"));
+        Assert.Equal(TestData.Account(), TestData.Account(holder: "Other"));
         Assert.NotEqual(TestData.Account("a"), TestData.Account("b"));
     }
     [Fact]

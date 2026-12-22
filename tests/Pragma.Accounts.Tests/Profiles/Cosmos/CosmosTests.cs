@@ -96,12 +96,12 @@ public sealed class CosmosAccountRepositoryTests
     [Fact]
     public async Task Save_NewAccount_IsStoredAtVersionOne_AndRoundTrips()
     {
-        var saved = await Repository().SaveAsync(Opened("c-1"), _ct);
-        Assert.Equal(1, saved.Version);
+        var saved = await Repository().AddAsync(Opened("c-1"), _ct);
+        Assert.Equal(TestData.Rev(1), saved.Revision);
         var found = await Repository().FindByIdAsync("c-1", _ct);
-        Assert.Equal("Ana Perez", found!.HolderName);
-        Assert.Equal(100m, found.Balance.Amount);
-        Assert.Equal(TestData.Now, found.CreatedAt);
+        Assert.Equal("Ana Perez", found!.Value.HolderName);
+        Assert.Equal(100m, found.Value.Balance.Amount);
+        Assert.Equal(TestData.Now, found.Value.CreatedAt);
         Assert.True(await Repository().ExistsByIdAsync("c-1", _ct));
         Assert.False(await Repository().ExistsByIdAsync("missing", _ct));
         Assert.Null(await Repository().FindByIdAsync("missing", _ct));
@@ -109,27 +109,27 @@ public sealed class CosmosAccountRepositoryTests
     [Fact]
     public async Task Save_WithTheLoadedVersion_Updates_AndBumpsTheVersion()
     {
-        var created = await Repository().SaveAsync(Opened("c-2"), _ct);
-        created.Apply(new AccountPatch(HolderName: "Renamed"), TestData.Now);
-        var updated = await Repository().SaveAsync(created, _ct);
-        Assert.Equal(2, updated.Version);
-        Assert.Equal("Renamed", (await Repository().FindByIdAsync("c-2", _ct))!.HolderName);
+        var created = await Repository().AddAsync(Opened("c-2"), _ct);
+        created.Value.Apply(new AccountPatch(HolderName: "Renamed"), TestData.Now);
+        var updated = await Repository().UpdateAsync(created.Value, created.Revision, _ct);
+        Assert.Equal(TestData.Rev(2), updated.Revision);
+        Assert.Equal("Renamed", (await Repository().FindByIdAsync("c-2", _ct))!.Value.HolderName);
     }
     [Fact]
     public async Task Save_WithAStaleVersion_ThrowsConcurrencyException()
     {
-        var first = await Repository().SaveAsync(Opened("c-3"), _ct);
+        var first = await Repository().AddAsync(Opened("c-3"), _ct);
         var second = (await Repository().FindByIdAsync("c-3", _ct))!;
-        first.Apply(new AccountPatch(HolderName: "Winner"), TestData.Now);
-        await Repository().SaveAsync(first, _ct);
-        second.Apply(new AccountPatch(HolderName: "Loser"), TestData.Now);
-        await Assert.ThrowsAsync<ConcurrencyException>(() => Repository().SaveAsync(second, _ct));
-        Assert.Equal("Winner", (await Repository().FindByIdAsync("c-3", _ct))!.HolderName);
+        first.Value.Apply(new AccountPatch(HolderName: "Winner"), TestData.Now);
+        await Repository().UpdateAsync(first.Value, first.Revision, _ct);
+        second.Value.Apply(new AccountPatch(HolderName: "Loser"), TestData.Now);
+        await Assert.ThrowsAsync<ConcurrencyException>(() => Repository().UpdateAsync(second.Value, second.Revision, _ct));
+        Assert.Equal("Winner", (await Repository().FindByIdAsync("c-3", _ct))!.Value.HolderName);
     }
     [Fact]
     public async Task Save_WhenTheEtagChangedBetweenReadAndReplace_ThrowsConcurrencyException()
     {
-        var created = await Repository().SaveAsync(Opened("c-4"), _ct);
+        var created = await Repository().AddAsync(Opened("c-4"), _ct);
         _store.BeforeReplace = id =>
         {
             // Another writer replaces the document after our read: our ETag is now stale (HTTP 412).
@@ -137,22 +137,36 @@ public sealed class CosmosAccountRepositoryTests
             var other = _store.Peek(id)!;
             other.ETag = "changed-by-someone-else";
         };
-        created.Apply(new AccountPatch(Balance: 5m), TestData.Now);
-        await Assert.ThrowsAsync<ConcurrencyException>(() => Repository().SaveAsync(created, _ct));
+        created.Value.Apply(new AccountPatch(Balance: 5m), TestData.Now);
+        await Assert.ThrowsAsync<ConcurrencyException>(() => Repository().UpdateAsync(created.Value, created.Revision, _ct));
     }
     [Fact]
     public async Task Save_WhenTwoWritersCreateTheSameId_ThrowsConcurrencyException()
     {
-        await Repository().SaveAsync(Opened("c-5"), _ct);
+        await Repository().AddAsync(Opened("c-5"), _ct);
         var racing = new RacingCreateStore(_store);
-        await Assert.ThrowsAsync<ConcurrencyException>(() => new CosmosAccountRepository(racing).SaveAsync(Opened("c-5"), _ct));
+        await Assert.ThrowsAsync<ConcurrencyException>(() => new CosmosAccountRepository(racing).AddAsync(Opened("c-5"), _ct));
     }
+    [Theory]
+    [InlineData("2")]
+    [InlineData("not-a-revision")]
+    public async Task Update_WithARevisionThatDoesNotMatch_ThrowsConcurrencyException(string revision)
+    {
+        var created = await Repository().AddAsync(Opened("c-7"), _ct);
+
+        await Assert.ThrowsAsync<ConcurrencyException>(() => Repository().UpdateAsync(created.Value, new Revision(revision), _ct));
+    }
+
+    [Fact]
+    public async Task Update_OfAnUnknownAccount_ThrowsConcurrencyException() =>
+        await Assert.ThrowsAsync<ConcurrencyException>(() => Repository().UpdateAsync(Opened("ghost"), TestData.Rev(1), _ct));
+
     [Fact]
     public async Task SoftDeletedAccounts_AreHiddenFromEveryRead()
     {
-        var account = await Repository().SaveAsync(Opened("c-6"), _ct);
-        account.Delete(TestData.Now);
-        await Repository().SaveAsync(account, _ct);
+        var account = await Repository().AddAsync(Opened("c-6"), _ct);
+        account.Value.Delete(TestData.Now);
+        await Repository().UpdateAsync(account.Value, account.Revision, _ct);
         Assert.Null(await Repository().FindByIdAsync("c-6", _ct));
         Assert.False(await Repository().ExistsByIdAsync("c-6", _ct));
         Assert.Empty((await Repository().SearchAsync(new AccountSearchCriteria(), null, 10, _ct)).Items);
@@ -163,7 +177,7 @@ public sealed class CosmosAccountRepositoryTests
     {
         foreach (var (id, holder, owner) in new[] { ("c", "Carlos Ruiz", "o1"), ("a", "Ana Perez", "o1"), ("e", "Elena Gomez", "o2"), ("b", "Beatriz Lopez", "o1"), ("d", "Diana", "o1") })
         {
-            await Repository().SaveAsync(Opened(id, holder, owner), _ct);
+            await Repository().AddAsync(Opened(id, holder, owner), _ct);
         }
         var first = await Repository().SearchAsync(new AccountSearchCriteria(), null, 2, _ct);
         var second = await Repository().SearchAsync(new AccountSearchCriteria(), first.NextCursor, 2, _ct);
@@ -182,7 +196,7 @@ public sealed class CosmosAccountRepositoryTests
     [Fact]
     public async Task Search_AsksForOneExtraDocumentToKnowIfThereIsAnotherPage()
     {
-        await Repository().SaveAsync(Opened("a"), _ct);
+        await Repository().AddAsync(Opened("a"), _ct);
         _ = await Repository().SearchAsync(new AccountSearchCriteria(), "x", 7, _ct);
         Assert.Equal(8, _store.LastQuery!.Limit);
         Assert.Equal("x", _store.LastQuery.AfterId);
@@ -192,13 +206,13 @@ public sealed class CosmosAccountRepositoryTests
     {
         _store.FailWith = new TechnicalException(ErrorCatalog.DatabaseUnavailable);
         await Assert.ThrowsAsync<TechnicalException>(() => Repository().FindByIdAsync("x", _ct));
-        await Assert.ThrowsAsync<TechnicalException>(() => Repository().SaveAsync(Opened("x"), _ct));
+        await Assert.ThrowsAsync<TechnicalException>(() => Repository().AddAsync(Opened("x"), _ct));
         await Assert.ThrowsAsync<TechnicalException>(() => Repository().SearchAsync(new AccountSearchCriteria(), null, 1, _ct));
     }
     [Fact]
     public async Task NullArguments_AreRejected()
     {
-        await Assert.ThrowsAsync<ArgumentNullException>(() => Repository().SaveAsync(null!, _ct));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Repository().AddAsync(null!, _ct));
         await Assert.ThrowsAsync<ArgumentNullException>(() => Repository().SearchAsync(null!, null, 1, _ct));
     }
     /// <summary>A store whose read says "does not exist" but whose create finds the document: the race of two creators.</summary>

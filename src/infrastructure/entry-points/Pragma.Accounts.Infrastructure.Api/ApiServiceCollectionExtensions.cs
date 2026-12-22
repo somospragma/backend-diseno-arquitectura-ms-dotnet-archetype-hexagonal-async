@@ -13,6 +13,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.FeatureManagement;
 using Microsoft.OpenApi;
 using Pragma.Accounts.Domain.Model.Exceptions;
+using Pragma.Accounts.Domain.Ports.Accounts;
 using Pragma.Accounts.Infrastructure.Helpers;
 
 namespace Pragma.Accounts.Infrastructure.Api;
@@ -205,12 +206,12 @@ internal sealed class FeatureGateFilter(string feature) : IEndpointFilter
 
 internal static class ETags
 {
-    public static string Format(long version) => $"\"{version.ToString(CultureInfo.InvariantCulture)}\"";
+    public static string Format(Revision revision) => $"\"{revision.Value}\"";
 
     /// <summary>
     /// Reads If-Match. A missing header on a write is a 428; a header that cannot match is a 412.
     /// </summary>
-    public static long? ParseIfMatch(HttpRequest request, bool required)
+    public static Revision? ParseIfMatch(HttpRequest request, bool required)
     {
         var header = request.Headers.IfMatch.ToString();
         if (string.IsNullOrWhiteSpace(header))
@@ -224,9 +225,8 @@ internal static class ETags
             tag = tag[2..];
         }
 
-        return tag.Length > 2 && tag[0] == '"' && tag[^1] == '"'
-            && long.TryParse(tag[1..^1], NumberStyles.None, CultureInfo.InvariantCulture, out var version)
-            ? version
+        return tag.Length > 2 && tag[0] == '"' && tag[^1] == '"' && !string.IsNullOrWhiteSpace(tag[1..^1])
+            ? new Revision(tag[1..^1])
             : throw new ConcurrencyException("If-Match is not an entity tag issued by this API");
     }
 }

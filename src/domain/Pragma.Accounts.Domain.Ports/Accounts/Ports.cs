@@ -7,9 +7,9 @@ namespace Pragma.Accounts.Domain.Ports.Accounts;
 /// <summary>Distributed account cache (cache-aside). A cache failure must not break the flow.</summary>
 public interface ICacheGateway
 {
-    Task<Account?> GetAsync(string id, CancellationToken cancellationToken);
+    Task<Versioned<Account>?> GetAsync(string id, CancellationToken cancellationToken);
 
-    Task SetAsync(Account account, CancellationToken cancellationToken);
+    Task SetAsync(Versioned<Account> account, CancellationToken cancellationToken);
 
     Task EvictAsync(string id, CancellationToken cancellationToken);
 }

@@ -80,8 +80,8 @@ public static class AccountEndpoints
         string id, ClaimsPrincipal user, HttpContext http, [FromServices] GetAccountUseCase useCase, CancellationToken ct)
     {
         var account = await useCase.ExecuteAsync(id, CallerResolver.From(user), ct).ConfigureAwait(false);
-        http.Response.Headers.ETag = ETags.Format(account.Version);
-        return TypedResults.Ok(AccountRestMapper.ToResponse(account));
+        http.Response.Headers.ETag = ETags.Format(account.Revision);
+        return TypedResults.Ok(AccountRestMapper.ToResponse(account.Value));
     }
 
     internal static async Task<Results<Created<AccountResponse>, ValidationProblem>> CreateAsync(
@@ -98,8 +98,8 @@ public static class AccountEndpoints
         }
 
         var created = await useCase.ExecuteAsync(AccountRestMapper.ToNewAccount(request), CallerResolver.From(user), ct).ConfigureAwait(false);
-        http.Response.Headers.ETag = ETags.Format(created.Version);
-        return TypedResults.Created($"{BasePath}/{created.Id.Value}", AccountRestMapper.ToResponse(created));
+        http.Response.Headers.ETag = ETags.Format(created.Revision);
+        return TypedResults.Created($"{BasePath}/{created.Value.Id.Value}", AccountRestMapper.ToResponse(created.Value));
     }
 
     internal static async Task<Results<Ok<AccountResponse>, ValidationProblem>> UpdateAsync(
@@ -116,10 +116,10 @@ public static class AccountEndpoints
             return Validation(errors);
         }
 
-        var version = ETags.ParseIfMatch(http.Request, required: true)!.Value;
-        var updated = await useCase.ExecuteAsync(id, AccountRestMapper.ToChanges(request), version, CallerResolver.From(user), ct).ConfigureAwait(false);
-        http.Response.Headers.ETag = ETags.Format(updated.Version);
-        return TypedResults.Ok(AccountRestMapper.ToResponse(updated));
+        var revision = ETags.ParseIfMatch(http.Request, required: true)!.Value;
+        var updated = await useCase.ExecuteAsync(id, AccountRestMapper.ToChanges(request), revision, CallerResolver.From(user), ct).ConfigureAwait(false);
+        http.Response.Headers.ETag = ETags.Format(updated.Revision);
+        return TypedResults.Ok(AccountRestMapper.ToResponse(updated.Value));
     }
 
     internal static async Task<Results<Ok<AccountResponse>, ValidationProblem>> PatchAsync(
@@ -136,17 +136,17 @@ public static class AccountEndpoints
             return Validation(errors);
         }
 
-        var version = ETags.ParseIfMatch(http.Request, required: true)!.Value;
-        var patched = await useCase.ExecuteAsync(id, AccountRestMapper.ToDomain(request), version, CallerResolver.From(user), ct).ConfigureAwait(false);
-        http.Response.Headers.ETag = ETags.Format(patched.Version);
-        return TypedResults.Ok(AccountRestMapper.ToResponse(patched));
+        var revision = ETags.ParseIfMatch(http.Request, required: true)!.Value;
+        var patched = await useCase.ExecuteAsync(id, AccountRestMapper.ToDomain(request), revision, CallerResolver.From(user), ct).ConfigureAwait(false);
+        http.Response.Headers.ETag = ETags.Format(patched.Revision);
+        return TypedResults.Ok(AccountRestMapper.ToResponse(patched.Value));
     }
 
     internal static async Task<NoContent> DeleteAsync(
         string id, ClaimsPrincipal user, HttpContext http, [FromServices] DeleteAccountUseCase useCase, CancellationToken ct)
     {
-        var version = ETags.ParseIfMatch(http.Request, required: false);
-        await useCase.ExecuteAsync(id, version, CallerResolver.From(user), ct).ConfigureAwait(false);
+        var revision = ETags.ParseIfMatch(http.Request, required: false);
+        await useCase.ExecuteAsync(id, revision, CallerResolver.From(user), ct).ConfigureAwait(false);
         return TypedResults.NoContent();
     }
 

@@ -131,7 +131,7 @@ public sealed class DomainPropertyTests
         }
         var restored = Account.Restore(
             opened.Id.Value, opened.HolderName, opened.Email.Value, opened.AccountType, opened.Balance.Amount,
-            opened.Status.ToCode(), opened.CreatedAt, opened.OwnerId, opened.DeletedAt, opened.Version);
+            opened.Status.ToCode(), opened.CreatedAt, opened.OwnerId, opened.DeletedAt);
         return restored.Equals(opened)
             && restored.HolderName == opened.HolderName
             && restored.Email == opened.Email

@@ -103,10 +103,15 @@ public sealed class ArchitectureTests
 
     // ---- Naming by role -------------------------------------------------------------------------
 
+    /// <summary>The only two non-interfaces of the ports: what a repository returns and the revision it issues.</summary>
+    private static readonly System.Type[] PortContracts = [typeof(Versioned<>), typeof(Revision)];
+
     [Fact]
     public void Ports_AreInterfaces_WithIPrefix()
     {
-        AssertRule(Types().That().ResideInAssembly(PortsAssembly).Should().Be(Interfaces()));
+        AssertRule(Types().That().ResideInAssembly(PortsAssembly)
+            .And().DoNotHaveFullName(PortContracts[0].FullName!).And().DoNotHaveFullName(PortContracts[1].FullName!)
+            .Should().Be(Interfaces()));
         AssertRule(Interfaces().That().ResideInAssembly(PortsAssembly).Should().HaveNameStartingWith("I"));
     }
 
@@ -117,7 +122,7 @@ public sealed class ArchitectureTests
         // Only types of the Ports namespace: the coverage instrumentation injects its own tracker type into the assembly.
         var offending = PortsAssembly.GetTypes()
             .Where(t => t.Namespace == "Pragma.Accounts.Domain.Ports.Accounts")
-            .Where(t => !roles.Any(role => t.Name.EndsWith(role, StringComparison.Ordinal)))
+            .Where(t => !PortContracts.Contains(t) && !roles.Any(role => t.Name.EndsWith(role, StringComparison.Ordinal)))
             .Select(t => t.Name)
             .ToList();
 

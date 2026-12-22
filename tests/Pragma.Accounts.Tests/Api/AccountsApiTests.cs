@@ -228,6 +228,8 @@ public sealed class AccountsApiTests(AccountsApiFactory factory) : IClassFixture
     [Theory]
     [InlineData("\"99\"")]
     [InlineData("garbage")]
+    [InlineData("\"not-a-revision\"")]
+    [InlineData("\"  \"")]
     public async Task Put_WithStaleOrUnparseableETag_Returns412(string ifMatch)
     {
         var id = await CreateAsync();

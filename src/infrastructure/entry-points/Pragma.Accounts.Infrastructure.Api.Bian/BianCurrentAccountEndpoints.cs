@@ -56,8 +56,8 @@ public static class BianCurrentAccountEndpoints
         }
 
         var created = await useCase.ExecuteAsync(AccountRestMapper.ToNewAccount(request), CallerResolver.From(user), ct).ConfigureAwait(false);
-        http.Response.Headers.ETag = ETags.Format(created.Version);
-        return TypedResults.Ok(BianMapper.ToDto(created));
+        http.Response.Headers.ETag = ETags.Format(created.Revision);
+        return TypedResults.Ok(BianMapper.ToDto(created.Value));
     }
 
     internal static async Task<Results<Ok<CurrentAccountFacilityDto>, ValidationProblem>> UpdateAsync(
@@ -77,9 +77,9 @@ public static class BianCurrentAccountEndpoints
 
         var caller = CallerResolver.From(user);
         var current = await reader.ExecuteAsync(currentaccountid, caller, ct).ConfigureAwait(false);
-        var updated = await useCase.ExecuteAsync(currentaccountid, AccountRestMapper.ToDomain(request), current.Version, caller, ct).ConfigureAwait(false);
-        http.Response.Headers.ETag = ETags.Format(updated.Version);
-        return TypedResults.Ok(BianMapper.ToDto(updated));
+        var updated = await useCase.ExecuteAsync(currentaccountid, AccountRestMapper.ToDomain(request), current.Revision, caller, ct).ConfigureAwait(false);
+        http.Response.Headers.ETag = ETags.Format(updated.Revision);
+        return TypedResults.Ok(BianMapper.ToDto(updated.Value));
     }
 
     internal static async Task<Results<Ok<CurrentAccountFacilityDto>, ValidationProblem>> ControlAsync(
@@ -99,17 +99,17 @@ public static class BianCurrentAccountEndpoints
 
         var caller = CallerResolver.From(user);
         var current = await reader.ExecuteAsync(currentaccountid, caller, ct).ConfigureAwait(false);
-        var controlled = await useCase.ExecuteAsync(currentaccountid, AccountRestMapper.ToDomain(request), current.Version, caller, ct).ConfigureAwait(false);
-        http.Response.Headers.ETag = ETags.Format(controlled.Version);
-        return TypedResults.Ok(BianMapper.ToDto(controlled));
+        var controlled = await useCase.ExecuteAsync(currentaccountid, AccountRestMapper.ToDomain(request), current.Revision, caller, ct).ConfigureAwait(false);
+        http.Response.Headers.ETag = ETags.Format(controlled.Revision);
+        return TypedResults.Ok(BianMapper.ToDto(controlled.Value));
     }
 
     internal static async Task<Ok<CurrentAccountFacilityDto>> RetrieveAsync(
         string currentaccountid, ClaimsPrincipal user, HttpContext http, [FromServices] GetAccountUseCase useCase, CancellationToken ct)
     {
         var account = await useCase.ExecuteAsync(currentaccountid, CallerResolver.From(user), ct).ConfigureAwait(false);
-        http.Response.Headers.ETag = ETags.Format(account.Version);
-        return TypedResults.Ok(BianMapper.ToDto(account));
+        http.Response.Headers.ETag = ETags.Format(account.Revision);
+        return TypedResults.Ok(BianMapper.ToDto(account.Value));
     }
 
     private static ValidationProblem Validation(Dictionary<string, string[]> errors) =>

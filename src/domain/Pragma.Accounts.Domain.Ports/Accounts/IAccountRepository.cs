@@ -6,10 +6,16 @@ namespace Pragma.Accounts.Domain.Ports.Accounts;
 /// <summary>Repository of the Account aggregate. Deleted (soft deleted) accounts are never returned.</summary>
 public interface IAccountRepository
 {
-    /// <summary>Inserts or updates. Throws <see cref="Pragma.Accounts.Domain.Model.Exceptions.ConcurrencyException"/> if the stored version changed.</summary>
-    Task<Account> SaveAsync(Account account, CancellationToken cancellationToken);
+    /// <summary>Stores a new account and returns it with its first revision.</summary>
+    Task<Versioned<Account>> AddAsync(Account account, CancellationToken cancellationToken);
 
-    Task<Account?> FindByIdAsync(string id, CancellationToken cancellationToken);
+    /// <summary>
+    /// Updates a stored account only if it is still at <paramref name="expected"/>. Throws
+    /// <see cref="Pragma.Accounts.Domain.Model.Exceptions.ConcurrencyException"/> otherwise.
+    /// </summary>
+    Task<Versioned<Account>> UpdateAsync(Account account, Revision expected, CancellationToken cancellationToken);
+
+    Task<Versioned<Account>?> FindByIdAsync(string id, CancellationToken cancellationToken);
 
     Task<bool> ExistsByIdAsync(string id, CancellationToken cancellationToken);
 
