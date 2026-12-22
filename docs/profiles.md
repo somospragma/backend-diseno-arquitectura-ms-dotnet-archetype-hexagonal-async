@@ -22,6 +22,7 @@ Las lineas de composicion de cada perfil estan marcadas con el comentario `// pr
 ### consumer
 - Proyecto `src/infrastructure/entry-points/Pragma.Accounts.Infrastructure.Consumer/` (`ConsumerOptions.cs`, `AccountEventMessageProcessor.cs`, `ServiceBusConsumerService.cs`, `LogOnlyAccountProjectionStore.cs`, `ConsumerServiceCollectionExtensions.cs`).
 - Dominio: `HandleAccountEventUseCase`, los puertos `IProcessedMessageStore` e `IAccountProjectionStore` y `IncomingAccountEvent`. La implementacion de `IProcessedMessageStore` es `EfProcessedMessageStore` en el adaptador de persistencia: reutiliza la tabla `idempotency_keys` (propietario fijo `consumer`, clave = `MessageId`), sin cambio de esquema.
+- Orden de la deduplicacion: reservar, proyectar, registrar como procesado y completar. Nunca se marca antes de procesar: una caida entre ambos pasos haria que la reentrega se tratara como duplicado y el evento se perderia. La reserva (fila sin `status_code`) vence tras `Consumer:ReservationLease`; mientras tanto una reentrega no se completa ni se abandona, vuelve al vencer el lock. La proyeccion debe tolerar repetirse (caida despues de proyectar y antes de registrar).
 - Tests `tests/Pragma.Accounts.Tests/Profiles/Consumer/`.
 - Configuracion `Consumer__*` (`appsettings.json`, `.env.example`, README).
 - Composicion: `services.AddAccountEventConsumer(configuration)` en `ServiceRegistration.cs`, referencia en el `.csproj` de la aplicacion, csproj de tests y `.slnx`. El meter `Pragma.Accounts.Consumer` se registra siempre en la observabilidad (es solo un nombre).

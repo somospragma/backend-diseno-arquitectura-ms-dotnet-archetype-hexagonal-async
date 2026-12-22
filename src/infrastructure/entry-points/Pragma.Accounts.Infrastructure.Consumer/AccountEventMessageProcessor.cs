@@ -37,6 +37,8 @@ internal static class ConsumerMetrics
 
     public static Counter<long> Duplicates { get; } = Meter.CreateCounter<long>("consumer.duplicates", "{message}", "Redelivered messages ignored by de-duplication");
 
+    public static Counter<long> InProgress { get; } = Meter.CreateCounter<long>("consumer.in_progress", "{message}", "Redeliveries left unsettled because the message is still reserved");
+
     public static Counter<long> Abandoned { get; } = Meter.CreateCounter<long>("consumer.abandoned", "{message}", "Messages released for redelivery after a transient failure");
 
     public static Counter<long> DeadLettered { get; } = Meter.CreateCounter<long>("consumer.dead_lettered", "{message}", "Messages sent to the dead-letter queue");
@@ -44,7 +46,8 @@ internal static class ConsumerMetrics
 
 /// <summary>
 /// Processes one message at a time with the settlement rules of the worker: complete only after processing,
-/// dead-letter invalid messages (malformed, unknown type or schema version), abandon transient failures until
+/// leave unsettled a message still reserved by another delivery, dead-letter invalid messages (malformed, unknown
+/// type or schema version), abandon transient failures until
 /// <see cref="ConsumerOptions.MaxDeliveryCount"/> and then dead-letter. It never throws (except on shutdown): a
 /// failing message cannot stop the processor.
 /// </summary>
@@ -69,7 +72,16 @@ internal sealed partial class AccountEventMessageProcessor(
             var incoming = Parse(message);
             await using var serviceScope = scopes.CreateAsyncScope();
             var useCase = serviceScope.ServiceProvider.GetRequiredService<HandleAccountEventUseCase>();
-            var outcome = await useCase.ExecuteAsync(incoming, cancellationToken).ConfigureAwait(false);
+            var outcome = await useCase.ExecuteAsync(incoming, options.Value.ReservationLease, cancellationToken).ConfigureAwait(false);
+            if (outcome == EventHandlingOutcome.InProgress)
+            {
+                // Not completed: the event may never have been projected. Not abandoned: that redelivers at once and
+                // spends the delivery count. Left unsettled, it returns when the lock expires.
+                LogInProgress(logger, message.MessageId, message.DeliveryCount);
+                ConsumerMetrics.InProgress.Add(1);
+                return;
+            }
+
             await settlement.CompleteAsync(cancellationToken).ConfigureAwait(false);
             (outcome == EventHandlingOutcome.Duplicate ? ConsumerMetrics.Duplicates : ConsumerMetrics.Processed).Add(1);
         }
@@ -147,6 +159,9 @@ internal sealed partial class AccountEventMessageProcessor(
     private static string Truncate(string text) => text.Length <= MaxDescriptionLength ? text : text[..MaxDescriptionLength];
 
     private const int MaxDescriptionLength = 1000;
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Message {MessageId} is still reserved on delivery {DeliveryCount}; it was left unsettled")]
+    private static partial void LogInProgress(ILogger logger, string messageId, int deliveryCount);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Message {MessageId} is invalid and was dead-lettered: {Reason}")]
     private static partial void LogInvalid(ILogger logger, string messageId, string reason);

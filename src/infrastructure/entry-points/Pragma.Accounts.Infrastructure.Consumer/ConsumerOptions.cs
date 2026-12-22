@@ -27,6 +27,13 @@ public sealed class ConsumerOptions : IValidatableObject
     [Range(1, 100)]
     public int MaxDeliveryCount { get; set; } = 5;
 
+    /// <summary>
+    /// How long a message stays reserved by the instance processing it; after it, a redelivery takes it over.
+    /// Longer than the slowest projection, and shorter than lock duration x max delivery count of the entity.
+    /// </summary>
+    [Range(typeof(TimeSpan), "00:00:01", "01:00:00")]
+    public TimeSpan ReservationLease { get; set; } = TimeSpan.FromMinutes(2);
+
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
         if (!Enabled)

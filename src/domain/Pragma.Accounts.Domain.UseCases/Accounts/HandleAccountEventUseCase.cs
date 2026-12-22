@@ -7,30 +7,35 @@ namespace Pragma.Accounts.Domain.UseCases.Accounts;
 
 /// <summary>
 /// Reacts to an account event received from the broker (profile consumer): validates it, ignores redeliveries
-/// (de-duplication by message id) and projects it to the read model. An invalid event raises a
+/// (de-duplication by message id: reserve, project, record as processed) and projects it to the read model.
+/// An invalid event raises a
 /// <see cref="BusinessException"/> (the consumer dead-letters it); any other failure is transient (the consumer retries).
 /// </summary>
 public sealed class HandleAccountEventUseCase(IProcessedMessageStore processed, IAccountProjectionStore projection)
 {
     private static readonly string[] SupportedTypes = [AccountEventTypes.Created, AccountEventTypes.Updated, AccountEventTypes.Deleted];
 
-    public async Task<EventHandlingOutcome> ExecuteAsync(IncomingAccountEvent accountEvent, CancellationToken cancellationToken)
+    public async Task<EventHandlingOutcome> ExecuteAsync(IncomingAccountEvent accountEvent, TimeSpan reservationLease, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(accountEvent);
         Validate(accountEvent);
-        if (!await processed.TryMarkProcessedAsync(accountEvent.MessageId, cancellationToken).ConfigureAwait(false))
+        var reservation = await processed.TryBeginAsync(accountEvent.MessageId, reservationLease, cancellationToken).ConfigureAwait(false);
+        if (reservation != MessageReservation.Reserved)
         {
-            return EventHandlingOutcome.Duplicate;
+            return reservation == MessageReservation.AlreadyProcessed ? EventHandlingOutcome.Duplicate : EventHandlingOutcome.InProgress;
         }
 
         try
         {
             await projection.ProjectAsync(accountEvent, cancellationToken).ConfigureAwait(false);
+
+            // The work is done: a shutdown must not stop the record.
+            await processed.CompleteAsync(accountEvent.MessageId, CancellationToken.None).ConfigureAwait(false);
         }
         catch
         {
-            // The mark must not survive a failed projection, otherwise the redelivery would be ignored.
-            await processed.UnmarkAsync(accountEvent.MessageId, CancellationToken.None).ConfigureAwait(false);
+            // Free it for the redelivery now. If the process dies instead, the lease frees it.
+            await processed.ReleaseAsync(accountEvent.MessageId, CancellationToken.None).ConfigureAwait(false);
             throw;
         }
 

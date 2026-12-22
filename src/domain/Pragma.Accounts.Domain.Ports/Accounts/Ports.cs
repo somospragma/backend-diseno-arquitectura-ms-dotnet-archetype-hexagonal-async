@@ -67,19 +67,29 @@ public interface ICreditScoreGateway
 }
 
 /// <summary>
-/// Records the broker messages already processed by a consumer (de-duplication by message id).
+/// De-duplication of consumed broker messages by message id. A message is reserved, processed and only then recorded
+/// as processed: a mark written before the work would lose the message if the process died in between.
 /// Used by the optional consumer worker (profile consumer).
 /// </summary>
 public interface IProcessedMessageStore
 {
-    /// <summary>Atomically marks the message as processed. Returns false when it was already marked.</summary>
-    Task<bool> TryMarkProcessedAsync(string messageId, CancellationToken cancellationToken);
+    /// <summary>
+    /// Atomically reserves the message. The reservation expires after <paramref name="lease"/>, so an instance that
+    /// died does not keep the message forever.
+    /// </summary>
+    Task<MessageReservation> TryBeginAsync(string messageId, TimeSpan lease, CancellationToken cancellationToken);
 
-    /// <summary>Removes the mark after a failed processing so the broker redelivery can retry it.</summary>
-    Task UnmarkAsync(string messageId, CancellationToken cancellationToken);
+    /// <summary>Records a reserved message as processed. Call it only after the work succeeded.</summary>
+    Task CompleteAsync(string messageId, CancellationToken cancellationToken);
+
+    /// <summary>Removes a reservation after a failed processing. It never removes a processed message.</summary>
+    Task ReleaseAsync(string messageId, CancellationToken cancellationToken);
 }
 
-/// <summary>Read model fed by the events the consumer receives (profile consumer).</summary>
+/// <summary>
+/// Read model fed by the events the consumer receives (profile consumer). Projecting the same event twice must be
+/// harmless: it happens when the process dies after projecting and before recording the message as processed.
+/// </summary>
 public interface IAccountProjectionStore
 {
     Task ProjectAsync(IncomingAccountEvent accountEvent, CancellationToken cancellationToken);
