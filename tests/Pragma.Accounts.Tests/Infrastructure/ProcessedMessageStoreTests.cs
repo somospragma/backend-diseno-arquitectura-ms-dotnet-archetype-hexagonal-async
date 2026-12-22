@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
+using Pragma.Accounts.Domain.Model.Accounts;
 using Pragma.Accounts.Infrastructure.Persistence;
 using Pragma.Accounts.Tests.TestSupport;
 namespace Pragma.Accounts.Tests.Infrastructure;
@@ -12,29 +13,52 @@ public sealed class ProcessedMessageStoreTests : IAsyncLifetime
     private SqliteDb _db = null!;
     public async ValueTask InitializeAsync() => _db = await SqliteDb.CreateAsync(_ct);
     public async ValueTask DisposeAsync() => await _db.DisposeAsync();
+    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(2);
     private EfProcessedMessageStore Store(AccountsDbContext? context = null) =>
-        new(new EfIdempotencyStore(context ?? _db.Context, Options.Create(new PersistenceOptions()), _clock));
+        new(context ?? _db.Context, Idempotency(context), _clock);
+    private EfIdempotencyStore Idempotency(AccountsDbContext? context = null) =>
+        new(context ?? _db.Context, Options.Create(new PersistenceOptions()), _clock);
     [Fact]
-    public async Task TryMark_IsExclusivePerMessageId()
+    public async Task TryBegin_IsExclusivePerMessageId_WhileTheLeaseLasts()
     {
         await using var other = _db.NewContext();
-        Assert.True(await Store().TryMarkProcessedAsync("msg-1", _ct));
-        Assert.False(await Store(other).TryMarkProcessedAsync("msg-1", _ct));
-        Assert.True(await Store(other).TryMarkProcessedAsync("msg-2", _ct));
+        Assert.Equal(MessageReservation.Reserved, await Store().TryBeginAsync("msg-1", Lease, _ct));
+        _clock.Advance(Lease - TimeSpan.FromSeconds(1));
+        Assert.Equal(MessageReservation.InProgress, await Store(other).TryBeginAsync("msg-1", Lease, _ct));
+        Assert.Equal(MessageReservation.Reserved, await Store(other).TryBeginAsync("msg-2", Lease, _ct));
     }
     [Fact]
-    public async Task Unmark_AllowsTheMessageToBeProcessedAgain()
+    public async Task AnExpiredReservation_IsTakenOverByOnlyOneCaller()
+    {
+        await using var other = _db.NewContext();
+        await Store().TryBeginAsync("msg-3", Lease, _ct);
+        _clock.Advance(Lease);
+        Assert.Equal(MessageReservation.Reserved, await Store(other).TryBeginAsync("msg-3", Lease, _ct));
+        Assert.Equal(MessageReservation.InProgress, await Store().TryBeginAsync("msg-3", Lease, _ct));
+    }
+    [Fact]
+    public async Task ACompletedMessage_StaysProcessed_AfterTheLeaseAndALateRelease()
     {
         var store = Store();
-        Assert.True(await store.TryMarkProcessedAsync("msg-3", _ct));
-        await store.UnmarkAsync("msg-3", _ct);
-        Assert.True(await store.TryMarkProcessedAsync("msg-3", _ct));
+        await store.TryBeginAsync("msg-4", Lease, _ct);
+        await store.CompleteAsync("msg-4", _ct);
+        _clock.Advance(Lease + Lease);
+        await store.ReleaseAsync("msg-4", _ct);
+        Assert.Equal(MessageReservation.AlreadyProcessed, await store.TryBeginAsync("msg-4", Lease, _ct));
     }
     [Fact]
-    public async Task Marks_UseTheConsumerOwner_SoTheyNeverCollideWithCallerKeys()
+    public async Task Release_AllowsTheMessageToBeReservedAgain()
     {
-        await Store().TryMarkProcessedAsync("shared-key", _ct);
-        var idempotency = new EfIdempotencyStore(_db.Context, Options.Create(new PersistenceOptions()), _clock);
+        var store = Store();
+        await store.TryBeginAsync("msg-5", Lease, _ct);
+        await store.ReleaseAsync("msg-5", _ct);
+        Assert.Equal(MessageReservation.Reserved, await store.TryBeginAsync("msg-5", Lease, _ct));
+    }
+    [Fact]
+    public async Task Reservations_UseTheConsumerOwner_SoTheyNeverCollideWithCallerKeys()
+    {
+        await Store().TryBeginAsync("shared-key", Lease, _ct);
+        var idempotency = Idempotency();
         Assert.True(await idempotency.TryReserveAsync(TestData.OwnerId, "shared-key", "hash", _ct));
         Assert.NotNull(await idempotency.FindAsync(EfProcessedMessageStore.Owner, "shared-key", _ct));
     }

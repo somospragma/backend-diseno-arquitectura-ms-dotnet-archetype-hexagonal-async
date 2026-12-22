@@ -54,6 +54,19 @@ public sealed record IdempotencyEntry(string OwnerId, string Key, string Request
 /// <param name="OccurredAt">Event time (UTC).</param>
 /// <param name="SchemaVersion">Version of the event contract the producer used.</param>
 public sealed record IncomingAccountEvent(string MessageId, string EventType, string AccountId, DateTimeOffset OccurredAt, string SchemaVersion);
+/// <summary>Answer of the processed-message store when a consumer asks to reserve a message.</summary>
+public enum MessageReservation
+{
+    /// <summary>The caller owns the message now and must complete or release it.</summary>
+    Reserved,
+
+    /// <summary>The message was processed before: acknowledge it without running anything.</summary>
+    AlreadyProcessed,
+
+    /// <summary>Another delivery holds it and its lease has not expired: try again later.</summary>
+    InProgress,
+}
+
 /// <summary>Result of handling an incoming account event.</summary>
 public enum EventHandlingOutcome
 {
@@ -62,4 +75,7 @@ public enum EventHandlingOutcome
 
     /// <summary>The message id was already processed: the redelivery was ignored.</summary>
     Duplicate,
+
+    /// <summary>Another delivery holds the message: nothing was projected and it must be delivered again later.</summary>
+    InProgress,
 }

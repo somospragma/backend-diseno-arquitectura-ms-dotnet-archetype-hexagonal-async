@@ -215,6 +215,24 @@ public sealed class PostgresIntegrationTests(PostgresFixture postgres) : IClassF
     }
 
     [Fact]
+    public async Task ProcessedMessageStore_AnExpiredReservationIsTakenOver_AndACompletedOneIsNot()
+    {
+        await using var scope = Scope();
+        var store = scope.ServiceProvider.GetRequiredService<IProcessedMessageStore>();
+        var lease = TimeSpan.FromMinutes(2);
+
+        Assert.Equal(MessageReservation.Reserved, await store.TryBeginAsync("msg-1", lease, _ct));
+        Assert.Equal(MessageReservation.InProgress, await store.TryBeginAsync("msg-1", lease, _ct));
+
+        // A zero lease means the reservation has already expired.
+        Assert.Equal(MessageReservation.Reserved, await store.TryBeginAsync("msg-1", TimeSpan.Zero, _ct));
+
+        await store.CompleteAsync("msg-1", _ct);
+        await store.ReleaseAsync("msg-1", _ct);
+        Assert.Equal(MessageReservation.AlreadyProcessed, await store.TryBeginAsync("msg-1", TimeSpan.Zero, _ct));
+    }
+
+    [Fact]
     public async Task IdempotencyStore_StoresAndReplaysTheFirstResponse()
     {
         await using var scope = Scope();

@@ -14,12 +14,25 @@ namespace Pragma.Accounts.Tests.Profiles.Consumer;
 
 internal sealed class InMemoryProcessedMessageStore : IProcessedMessageStore
 {
-    private readonly ConcurrentDictionary<string, bool> _ids = new();
-    public bool Contains(string id) => _ids.ContainsKey(id);
-    public Task<bool> TryMarkProcessedAsync(string messageId, CancellationToken cancellationToken) => Task.FromResult(_ids.TryAdd(messageId, true));
-    public Task UnmarkAsync(string messageId, CancellationToken cancellationToken)
+    private readonly ConcurrentDictionary<string, bool> _processed = new();
+    public bool Contains(string id) => _processed.ContainsKey(id);
+    public bool IsProcessed(string id) => _processed.TryGetValue(id, out var done) && done;
+    public Task<MessageReservation> TryBeginAsync(string messageId, TimeSpan lease, CancellationToken cancellationToken)
     {
-        _ids.TryRemove(messageId, out _);
+        if (_processed.TryAdd(messageId, false))
+        {
+            return Task.FromResult(MessageReservation.Reserved);
+        }
+        return Task.FromResult(IsProcessed(messageId) ? MessageReservation.AlreadyProcessed : MessageReservation.InProgress);
+    }
+    public Task CompleteAsync(string messageId, CancellationToken cancellationToken)
+    {
+        _processed[messageId] = true;
+        return Task.CompletedTask;
+    }
+    public Task ReleaseAsync(string messageId, CancellationToken cancellationToken)
+    {
+        _processed.TryRemove(KeyValuePair.Create(messageId, false));
         return Task.CompletedTask;
     }
 }
@@ -27,12 +40,14 @@ internal sealed class RecordingProjectionStore : IAccountProjectionStore
 {
     public List<IncomingAccountEvent> Projected { get; } = [];
     public Exception? FailWith { get; set; }
+    public Action? OnProject { get; set; }
     public Task ProjectAsync(IncomingAccountEvent accountEvent, CancellationToken cancellationToken)
     {
         if (FailWith is not null)
         {
             throw FailWith;
         }
+        OnProject?.Invoke();
         Projected.Add(accountEvent);
         return Task.CompletedTask;
     }
@@ -97,6 +112,14 @@ public sealed class AccountEventMessageProcessorTests
         Assert.Single(_projection.Projected);
         Assert.Equal(["complete", "complete"], _settlement.Calls);
     }
+    [Fact]
+    public async Task AMessageReservedByAnotherDelivery_IsLeftUnsettled()
+    {
+        await _processed.TryBeginAsync("evt-1", TimeSpan.FromMinutes(2), _ct);
+        await Processor().ProcessAsync(Message(deliveryCount: 2), _settlement, _ct);
+        Assert.Empty(_settlement.Calls);
+        Assert.Empty(_projection.Projected);
+    }
     [Theory]
     [InlineData("not json")]
     [InlineData("{}")]
@@ -117,17 +140,43 @@ public sealed class AccountEventMessageProcessorTests
         Assert.Equal(["deadletter"], _settlement.Calls);
     }
     [Fact]
-    public async Task TransientFailure_AbandonsTheMessage_AndReleasesTheDeduplicationMark()
+    public async Task TransientFailure_LeavesTheMessageUnsettled_AndReleasesTheReservation()
     {
         _projection.FailWith = new TechnicalException(ErrorCatalog.DatabaseUnavailable);
         var processor = Processor();
         await processor.ProcessAsync(Message(), _settlement, _ct);
-        Assert.Equal(["abandon"], _settlement.Calls);
+        Assert.Empty(_settlement.Calls);
         Assert.False(_processed.Contains("evt-1"));
         _projection.FailWith = null;
         await processor.ProcessAsync(Message(deliveryCount: 2), _settlement, _ct);
-        Assert.Equal(["abandon", "complete"], _settlement.Calls);
+        Assert.Equal(["complete"], _settlement.Calls);
         Assert.Single(_projection.Projected);
+    }
+    [Fact]
+    public async Task ADependencyOutageOfAFewSeconds_DoesNotSendTheMessageToTheDeadLetterQueue()
+    {
+        // The broker: an abandoned message comes back at once, an unsettled one when its lock expires.
+        var lockDuration = TimeSpan.FromMinutes(1);
+        var outage = TimeSpan.FromSeconds(10);
+        var elapsed = TimeSpan.Zero;
+        var processor = Processor(maxDeliveryCount: 5);
+        for (var delivery = 1; delivery <= 5 && !_settlement.Calls.Contains("complete") && !_settlement.Calls.Contains("deadletter"); delivery++)
+        {
+            _projection.FailWith = elapsed < outage ? new TechnicalException(ErrorCatalog.DatabaseUnavailable) : null;
+            var settled = _settlement.Calls.Count;
+            await processor.ProcessAsync(Message(deliveryCount: delivery), _settlement, _ct);
+            elapsed += _settlement.Calls.Count == settled ? lockDuration : TimeSpan.Zero;
+        }
+        Assert.Equal(["complete"], _settlement.Calls);
+        Assert.Single(_projection.Projected);
+    }
+    [Fact]
+    public async Task AConcurrencyConflict_IsAbandonedToBeRetriedAtOnce_NotDeadLettered()
+    {
+        _projection.FailWith = new ConcurrencyException();
+        await Processor().ProcessAsync(Message(), _settlement, _ct);
+        Assert.Equal(["abandon"], _settlement.Calls);
+        Assert.False(_processed.Contains("evt-1"));
     }
     [Fact]
     public async Task TransientFailure_OnTheLastDelivery_IsDeadLettered()
@@ -142,7 +191,7 @@ public sealed class AccountEventMessageProcessorTests
     {
         _settlement.FailOnComplete = new InvalidOperationException("lock lost");
         await Processor().ProcessAsync(Message(), _settlement, _ct);
-        Assert.Equal(["complete", "abandon"], _settlement.Calls);
+        Assert.Equal(["complete"], _settlement.Calls);
         _settlement.FailOnDeadLetter = new InvalidOperationException("link closed");
         await Processor().ProcessAsync(Message("not json", id: "other"), _settlement, _ct);
         Assert.Equal("deadletter", _settlement.Calls[^1]);
@@ -166,6 +215,7 @@ public sealed class AccountEventMessageProcessorTests
 /// <summary>The use case behind the consumer.</summary>
 public sealed class HandleAccountEventUseCaseTests
 {
+    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(2);
     private readonly InMemoryProcessedMessageStore _processed = new();
     private readonly RecordingProjectionStore _projection = new();
     private readonly CancellationToken _ct = TestContext.Current.CancellationToken;
@@ -175,8 +225,8 @@ public sealed class HandleAccountEventUseCaseTests
     public async Task Projects_ThenIgnoresTheRedelivery()
     {
         var useCase = new HandleAccountEventUseCase(_processed, _projection);
-        Assert.Equal(EventHandlingOutcome.Processed, await useCase.ExecuteAsync(Event(), _ct));
-        Assert.Equal(EventHandlingOutcome.Duplicate, await useCase.ExecuteAsync(Event(), _ct));
+        Assert.Equal(EventHandlingOutcome.Processed, await useCase.ExecuteAsync(Event(), Lease, _ct));
+        Assert.Equal(EventHandlingOutcome.Duplicate, await useCase.ExecuteAsync(Event(), Lease, _ct));
         Assert.Single(_projection.Projected);
     }
     [Theory]
@@ -188,24 +238,40 @@ public sealed class HandleAccountEventUseCaseTests
     public async Task InvalidEvents_AreRejectedWithAValidationError(string id, string type, string version, string account)
     {
         var useCase = new HandleAccountEventUseCase(_processed, _projection);
-        var ex = await Assert.ThrowsAsync<BusinessException>(() => useCase.ExecuteAsync(Event(id, type, version, account), _ct));
+        var ex = await Assert.ThrowsAsync<BusinessException>(() => useCase.ExecuteAsync(Event(id, type, version, account), Lease, _ct));
         Assert.Equal(ErrorCatalog.ValidationError, ex.Error);
         Assert.Empty(_projection.Projected);
         Assert.False(_processed.Contains(id));
     }
     [Fact]
-    public async Task FailedProjection_ReleasesTheMark_SoTheRetryIsProcessed()
+    public async Task TheEventIsRecordedAsProcessed_OnlyAfterTheProjection()
+    {
+        var useCase = new HandleAccountEventUseCase(_processed, _projection);
+        _projection.OnProject = () => Assert.False(_processed.IsProcessed("evt-1"));
+        await useCase.ExecuteAsync(Event(), Lease, _ct);
+        Assert.True(_processed.IsProcessed("evt-1"));
+    }
+    [Fact]
+    public async Task AReservedEvent_IsReportedInProgress_AndNotProjected()
+    {
+        var useCase = new HandleAccountEventUseCase(_processed, _projection);
+        await _processed.TryBeginAsync("evt-1", Lease, _ct);
+        Assert.Equal(EventHandlingOutcome.InProgress, await useCase.ExecuteAsync(Event(), Lease, _ct));
+        Assert.Empty(_projection.Projected);
+    }
+    [Fact]
+    public async Task FailedProjection_ReleasesTheReservation_SoTheRetryIsProcessed()
     {
         var useCase = new HandleAccountEventUseCase(_processed, _projection);
         _projection.FailWith = new InvalidOperationException("boom");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => useCase.ExecuteAsync(Event(), _ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => useCase.ExecuteAsync(Event(), Lease, _ct));
         Assert.False(_processed.Contains("evt-1"));
         _projection.FailWith = null;
-        Assert.Equal(EventHandlingOutcome.Processed, await useCase.ExecuteAsync(Event(), _ct));
+        Assert.Equal(EventHandlingOutcome.Processed, await useCase.ExecuteAsync(Event(), Lease, _ct));
     }
     [Fact]
     public async Task NullEvent_IsRejected() =>
-        await Assert.ThrowsAsync<ArgumentNullException>(() => new HandleAccountEventUseCase(_processed, _projection).ExecuteAsync(null!, _ct));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => new HandleAccountEventUseCase(_processed, _projection).ExecuteAsync(null!, Lease, _ct));
 }
 public sealed class ConsumerOptionsAndRegistrationTests
 {
@@ -230,6 +296,16 @@ public sealed class ConsumerOptionsAndRegistrationTests
     [InlineData(4, 0)]
     public void Limits_AreValidated(int concurrent, int deliveries) =>
         Assert.False(IsValid(new ConsumerOptions { MaxConcurrentCalls = concurrent, MaxDeliveryCount = deliveries }));
+    [Fact]
+    public void Defaults_LetARedeliveryArriveAfterTheReservationExpired()
+    {
+        var defaults = new ConsumerOptions();
+        var serviceBusDefaultLock = TimeSpan.FromMinutes(1);
+        Assert.True(defaults.ReservationLease < serviceBusDefaultLock * (defaults.MaxDeliveryCount - 1));
+    }
+    [Fact]
+    public void TheReservationLease_MustBePositive() =>
+        Assert.False(IsValid(new ConsumerOptions { ReservationLease = TimeSpan.Zero }));
     [Fact]
     public void Disabled_RegistersNoWorker()
     {
